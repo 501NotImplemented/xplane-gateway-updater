@@ -89,6 +89,7 @@ python -m gwup --help
   decline submissions; `gwup check` runs them locally. Each rule is a short text (or JSON) file
   in [`rules/`](rules/README.md) that anyone can add without code; it names one of the
   ready-made checks in `gwup/rules/checks.py` or, without a check, becomes a manual review item.
+
 - **New airports**: `gwup new` seeds runways from X-Plane CIFP (the data WED validates
   against), name/city/width/surface/frequencies from OurAirports (public domain), Gateway-style
   country/region metadata voted from nearby Gateway airports, and a placeholder boundary that
@@ -98,3 +99,34 @@ python -m gwup --help
 - Imagery: ESRI World Imagery tiles (as offered in WED), cached locally, used only as a
   tracing reference and never packaged.
 - `airports/` (downloads, imagery, WED projects) is working data and is never committed.
+
+## Where the rules come from
+
+The rules are not invented: they are taken from what Gateway moderators (mostly Julian
+Lockwood, the Gateway's main moderator) actually write when they decline or comment on a
+submission.
+
+1. **Collect.** Every airport page on [gateway.x-plane.com](https://gateway.x-plane.com)
+   publicly shows the moderator's comment for each submission. `gwup rules --collect` reads
+   those pages (airports with the most submissions first, one page per second, resumable) and
+   keeps only moderator comments, with the airport, submission, date and status.
+2. **Clean.** Status boilerplate ("Approved by moderator", "Accepted, not yet evaluated",
+   "Artist has submitted a newer version", "Photo on Gateway"...) is stripped; what remains
+   names a concrete problem. The moderator uses recurring template sentences ("Road networks
+   must have corresponding road exclusions", "One or more ramp starts is not serviced by a
+   nearby taxi route"), which makes the problems easy to group.
+3. **Turn into rules.** Each recurring problem becomes a file in `rules/`. Its title is the
+   moderator's own wording, `Fix:` is what the moderator asks for, and `keywords:` lists the
+   phrases he uses for it. Where the problem can be measured in the apt.dat/DSF (e.g. too many
+   airlines on a ramp start, forests on pavement, roads without exclusions), the rule names an
+   automatic check; problems that need eyes on imagery or the simulator (boundary tracing,
+   autogen incursions) stay manual review items. Severity follows the moderator: `error` for
+   what he declines for, `warning` for what he approves with a remark.
+4. **Measure coverage.** `gwup rules --mine` matches every collected comment against the
+   rules' keywords: how many comments each rule covers, and the frequent phrases no rule
+   covers yet. Those uncovered phrases are the candidates for the next rules, so the set
+   grows as moderators write new kinds of comments.
+
+The current numbers (sample size, comments per problem) are in
+[docs/moderator-rules.md](docs/moderator-rules.md). Collected comments stay in the local cache
+and are not committed.
