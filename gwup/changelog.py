@@ -162,8 +162,8 @@ def diff(icao: str) -> dict:
     if (len(A0.taxi_nodes), len(A0.taxi_edges)) != (len(A1.taxi_nodes), len(A1.taxi_edges)):
         add("ATC taxi routes", f"network: {len(A0.taxi_nodes)} nodes/{len(A0.taxi_edges)} edges → "
                                f"{len(A1.taxi_nodes)} nodes/{len(A1.taxi_edges)} edges")
-    n0 = {e["name"] for e in A0.taxi_edges if e["name"]}
-    n1 = {e["name"] for e in A1.taxi_edges if e["name"]}
+    n0 = {e["name"] for e in A0.taxi_edges if e["name"] and e["type"] != "runway"}
+    n1 = {e["name"] for e in A1.taxi_edges if e["name"] and e["type"] != "runway"}
     if n1 - n0:
         add("ATC taxi routes", "new taxiway names: " + ", ".join(sorted(n1 - n0)))
     if n0 - n1:
