@@ -35,6 +35,22 @@ auto-detection (X-Plane from the installer's `x-plane_install_12.txt`; WED and D
 | `airports_dir` | `GWUP_AIRPORTS_DIR` | `<repo>/airports` (git-ignored) |
 | `cache_dir` | `GWUP_CACHE_DIR` | `<repo>/.cache` (git-ignored) |
 
+### Tested with
+
+The whole pipeline (fetch, checks, WED import and validation, upload) was used with this
+toolset in December 2026; UKKE was uploaded to the Gateway with it.
+
+| Tool | Version |
+| --- | --- |
+| X-Plane | 12.4.4-r2 (build 124419, Steam, Windows 64-bit, Vulkan) with its X-Plane 12 Global Scenery |
+| WorldEditor (WED) | 2.7.2-r1 (export target "Airport Scenery Gateway") |
+| DSFTool | 2.4.0-b1, X-Plane Scenery Tools release 24-5 (`--dsf2text`, also streaming to stdout) |
+| Python | 3.14.7, with Pillow 12.1.1 and requests 2.32.5 |
+| OS | Windows 11 (build 26300) |
+
+Other versions probably work, but WED's import/validation behaviour and the DSF text
+format are the parts most likely to change between releases.
+
 ### Installing the skill for Claude Code
 
 Set `GWUP_HOME` to the clone, then link the skill folder into your skills directory, so the
