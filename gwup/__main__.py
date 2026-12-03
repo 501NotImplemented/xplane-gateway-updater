@@ -229,9 +229,19 @@ def cmd_approve(a):
     h = state.content_hash(icao)
     if not v or v.get("content_hash") != h:
         sys.exit("refused: WED validation has not passed for the current files")
-    if check.run(icao)["errors"]:
-        sys.exit("refused: pre-check has errors")
-    state.mark(icao, "approved", content_hash=h, by=a.by)
+    errors = check.run(icao)["errors"]
+    inherited = []
+    if errors and (config.airport_dir(icao) / "original").exists():
+        # errors already present, word for word, in the Gateway version this update is based on
+        # were accepted by the moderators there; they do not block approval but are reported
+        orig = set(check.run(icao, "original")["errors"])
+        inherited = [e for e in errors if e in orig]
+        errors = [e for e in errors if e not in orig]
+    if errors:
+        sys.exit("refused: pre-check has errors:\n  " + "\n  ".join(errors))
+    for e in inherited:
+        print(f"inherited from the previous Gateway version (not blocking): {e}")
+    state.mark(icao, "approved", content_hash=h, by=a.by, inherited_errors=inherited)
     print(f"approved content {h}")
 
 
