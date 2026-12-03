@@ -169,5 +169,8 @@ def validation_report(icao: str) -> dict:
 
 
 def copy_to_clipboard(text: str) -> None:
-    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
-                   input=text, text=True, check=True)
+    import base64  # pass the text encoding-independently (the console code page may not cover it)
+    b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    f"Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}')))"],
+                   check=True)

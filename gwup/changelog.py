@@ -266,5 +266,8 @@ def write(icao: str, wed_status: str = "not run") -> tuple[Path, Path]:
             ac.append(f"{k}: " + "; ".join(sec[k][:3]) + (" …" if len(sec[k]) > 3 else ""))
     ac.append("Traced to ESRI imagery; Laminar library assets only.")
     acp = base / "artist_comments.txt"
-    acp.write_text("\n".join(ac) + "\n", encoding="utf-8")
+    text = "\n".join(ac) + "\n"
+    for u, s in (("→", "->"), ("×", "x"), ("−", "-"), ("…", "..."), ("—", "-"), ("–", "-")):
+        text = text.replace(u, s)   # plain ASCII for the Gateway upload dialog
+    acp.write_text(text, encoding="utf-8")
     return cl, acp
