@@ -43,8 +43,8 @@ Moderators look at a submission in X-Plane with no add-ons, so what counts is La
 global scenery, not Global Forests, simHeaven or orthophotos. The `default_scenery` check
 (rules `default-forest-on-pavement`, `default-forest-inside-boundary`,
 `default-autogen-on-pavement`, `default-roads-on-pavement`) reads the default tile(s) straight
-from `Global Scenery/X-Plane 12 Global Scenery/Earth nav data` (converted once with DSFTool and
-cached in `.cache/default_scenery`), so installed add-ons play no part. It rasterises the
+from `Global Scenery/X-Plane 12 Global Scenery/Earth nav data`, streamed through DSFTool (nothing
+is stored on disk; a few seconds per check), so installed add-ons play no part. It rasterises the
 airport at 2 m (boundary; pavement, runways, closed facades, objects), removes the areas
 covered by the submission's exclusion zones (`sim/exclude_for`, `_obj`, `_net`) and reports
 where default trees, houses or roads would still appear, with coordinates.

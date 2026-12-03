@@ -7,8 +7,8 @@ submission's boundary, pavement or buildings now differ, default trees, houses a
 appear on the airport unless an exclusion zone removes them.
 
 This module reads the default tile(s) directly from
-<X-Plane>/Global Scenery/X-Plane 12 Global Scenery/Earth nav data (converted once with
-DSFTool, cached), so installed add-ons (Global Forests, simHeaven, orthos...) play no part.
+<X-Plane>/Global Scenery/X-Plane 12 Global Scenery/Earth nav data (streamed through DSFTool,
+nothing is stored), so installed add-ons (Global Forests, simHeaven, orthos...) play no part.
 """
 from __future__ import annotations
 
@@ -44,23 +44,18 @@ def tile_dsfs(s, w, n, e) -> list[Path]:
     return out
 
 
-def tile_text(dsf: Path) -> Path:
-    """DSFTool text of a default tile, cached until the tile changes (X-Plane update)."""
-    cache = config.CACHE_DIR / "default_scenery"
-    cache.mkdir(parents=True, exist_ok=True)
-    out = cache / (dsf.stem + ".txt")
-    stamp = cache / (dsf.stem + ".stamp")
-    key = f"{dsf.stat().st_size} {dsf.stat().st_mtime_ns}"
-    if out.exists() and stamp.exists() and stamp.read_text() == key:
-        return out
+def tile_lines(dsf: Path):
+    """Stream DSFTool's text of a default tile line by line (nothing is written to disk)."""
     exe = config.DSFTOOL_EXE
     if not exe:
         raise RuntimeError("DSFTool not found (set dsftool_exe / GWUP_DSFTOOL_EXE)")
-    subprocess.run([str(exe), "--dsf2text", str(dsf), str(out)], check=True,
-                   capture_output=True, timeout=600)
-    stamp.write_text(key)
-    return out
-
+    p = subprocess.Popen([str(exe), "--dsf2text", str(dsf), "-"], stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+    try:
+        yield from p.stdout
+    finally:
+        p.stdout.close()
+        p.wait()
 
 def read_default(s, w, n, e) -> dict:
     """Forest / autogen polygons and road segments of the default scenery inside a bbox."""
@@ -69,41 +64,40 @@ def read_default(s, w, n, e) -> dict:
     for dsf in tile_dsfs(s, w, n, e):
         res["tiles"].append(dsf.name)
         defs, cur, ring, seg = [], None, None, None
-        with open(tile_text(dsf), encoding="utf-8", errors="replace") as f:
-            for line in f:
-                k = line[:6]
-                if k == "POLYGO":
-                    if line.startswith("POLYGON_DEF"):
-                        defs.append(line.split(None, 1)[1].strip())
-                    elif ring is not None and line.startswith("POLYGON_POINT"):
-                        v = line.split()
-                        ring.append((float(v[2]), float(v[1])))
-                elif k == "BEGIN_":
-                    if line.startswith("BEGIN_POLYGON"):
-                        cur = {"asset": defs[int(line.split()[1])], "rings": []}
-                    elif line.startswith("BEGIN_WINDING"):
-                        ring = []
-                    elif line.startswith("BEGIN_SEGMENT"):
-                        v = line.split()
-                        seg = [(float(v[5]), float(v[4]))]
-                elif k == "END_WI" and cur is not None:
-                    cur["rings"].append(ring)
-                    ring = None
-                elif k == "END_PO" and cur is not None:
-                    a = cur["asset"]
-                    kind = "forests" if a.endswith(".for") else "autogen" if a.endswith((".ags", ".agb", ".agp")) else None
-                    if kind and cur["rings"] and any(inb(*p) for p in cur["rings"][0]):
-                        res[kind].append(cur)
-                    cur = None
-                elif k == "SHAPE_" and seg is not None:
+        for line in tile_lines(dsf):
+            k = line[:6]
+            if k == "POLYGO":
+                if line.startswith("POLYGON_DEF"):
+                    defs.append(line.split(None, 1)[1].strip())
+                elif ring is not None and line.startswith("POLYGON_POINT"):
                     v = line.split()
-                    seg.append((float(v[2]), float(v[1])))
-                elif k == "END_SE" and seg is not None:
+                    ring.append((float(v[2]), float(v[1])))
+            elif k == "BEGIN_":
+                if line.startswith("BEGIN_POLYGON"):
+                    cur = {"asset": defs[int(line.split()[1])], "rings": []}
+                elif line.startswith("BEGIN_WINDING"):
+                    ring = []
+                elif line.startswith("BEGIN_SEGMENT"):
                     v = line.split()
-                    seg.append((float(v[3]), float(v[2])))
-                    if any(inb(*p) for p in seg):
-                        res["roads"].append(seg)
-                    seg = None
+                    seg = [(float(v[5]), float(v[4]))]
+            elif k == "END_WI" and cur is not None:
+                cur["rings"].append(ring)
+                ring = None
+            elif k == "END_PO" and cur is not None:
+                a = cur["asset"]
+                kind = "forests" if a.endswith(".for") else "autogen" if a.endswith((".ags", ".agb", ".agp")) else None
+                if kind and cur["rings"] and any(inb(*p) for p in cur["rings"][0]):
+                    res[kind].append(cur)
+                cur = None
+            elif k == "SHAPE_" and seg is not None:
+                v = line.split()
+                seg.append((float(v[2]), float(v[1])))
+            elif k == "END_SE" and seg is not None:
+                v = line.split()
+                seg.append((float(v[3]), float(v[2])))
+                if any(inb(*p) for p in seg):
+                    res["roads"].append(seg)
+                seg = None
     return res
 
 
