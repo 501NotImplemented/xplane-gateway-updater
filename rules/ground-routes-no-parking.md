@@ -5,6 +5,6 @@ check: feature_count
 what: truck_parkings
 min: 1
 only_if: ground_routes
-keywords: ground vehicles without ground routes | ground routes without
+keywords: ground vehicles without ground routes | ground routes without | ground routes are present without ground vehicles
 
 Fix: Add truck parkings for the service roads, or remove the unused ground routes.
