@@ -146,9 +146,13 @@ def patch_scenery_id(icao: str) -> str:
     old = sorted({m[1] for m in found})
     new_text = pat.sub(lambda m: m.group(1) + str(parent) + m.group(3), text)
     if new_text != text:
+        st = p.stat()
         bak = p.with_suffix(".xml.gwup.bak")
         bak.write_text(text, encoding="utf-8")
         p.write_text(new_text, encoding="utf-8")
+        # metadata-only fix: keep WED's save time, so a validation done after that save stays current
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.utime(bak, ns=(st.st_atime_ns, st.st_mtime_ns))
     return f"scenery_id {', '.join(old)} -> {parent}"
 
 

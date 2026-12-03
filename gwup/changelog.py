@@ -5,6 +5,7 @@ WED's Gateway upload dialog). A human-written summary in notes.md is put on top 
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -226,6 +227,8 @@ def write(icao: str, wed_status: str = "not run") -> tuple[Path, Path]:
     m = json.loads(meta.read_text(encoding="utf-8"))
     notes_p = base / "notes.md"
     notes = notes_p.read_text(encoding="utf-8").strip() if notes_p.exists() else ""
+    if re.search(r"[Ѐ-ӿ]", notes):
+        raise ValueError(f"{notes_p} must be written in English (the changelog and artist comments are public)")
     if m.get("new_airport"):
         src = m.get("sources", {})
         used = [s for s, ok in (("X-Plane CIFP", src.get("cifp")), ("OurAirports", src.get("ourairports")))
@@ -257,8 +260,7 @@ def write(icao: str, wed_status: str = "not run") -> tuple[Path, Path]:
 
     # Short artist comments for the upload dialog.
     ac = []
-    if notes:
-        ac.append(notes.splitlines()[0].lstrip("-# ").strip())
+    ac += [l.lstrip("-*# ").strip() for l in notes.splitlines() if l.strip()]
     for k in ORDER:
         if k in sec:
             ac.append(f"{k}: " + "; ".join(sec[k][:3]) + (" …" if len(sec[k]) > 3 else ""))
