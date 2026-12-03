@@ -259,7 +259,9 @@ def cmd_upload_prep(a):
     apt = gateway.airport(icao)
     if apt.get("checkedOutBy"):
         print(f"WARNING: checked out by {apt['checkedOutBy']} until {apt.get('checkOutEndDate')}")
-    ac = (config.airport_dir(icao) / "artist_comments.txt").read_text(encoding="utf-8")
+    lines = (config.airport_dir(icao) / "artist_comments.txt").read_text(encoding="utf-8").splitlines()
+    # WED's upload comment field is single-line: multi-line clipboard text does not paste
+    ac = " ".join(l.strip() + ("" if l.strip()[-1:] in ".!?" else ".") for l in lines if l.strip())
     wed.copy_to_clipboard(ac)
     print("Artist comments copied to clipboard:\n" + ac)
     if not a.no_launch:
