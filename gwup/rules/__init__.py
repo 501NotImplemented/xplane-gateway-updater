@@ -75,7 +75,7 @@ def _make(d: dict, file: str) -> Rule:
                 str(d.get("description") or "").strip(), file)
 
 
-_KEY = re.compile(r"^([A-Za-z_]+)\s*:\s*(.*)$")
+_KEY = re.compile(r"^([A-Za-z][A-Za-z0-9_]*)\s*:\s*(.*)$")
 
 
 def parse_text(text: str, file: str) -> Rule:

@@ -617,3 +617,35 @@ def library_status(ctx, opt):
     st = [s.strip() for s in (st.split("|") if isinstance(st, str) else st)]
     cls = library.classify(ctx.dsf.assets())
     return [f"asset not allowed on Gateway ({k}): {a}" for k in st for a in cls.get(k, [])]
+
+
+_DEFAULT_WHAT = {
+    "forest_on_built": "default forest on pavement, runway, buildings or objects",
+    "forest_inside": "default forest inside the airport boundary",
+    "autogen_on_built": "default autogen on pavement/buildings outside the boundary",
+    "roads_on_built": "default road network on pavement, runway or buildings",
+}
+
+
+@check("default_scenery", "What X-Plane's default scenery (no add-ons) shows on the airport",
+       what="forest_on_built | forest_inside | autogen_on_built | roads_on_built (default forest_on_built)",
+       min_m2="smallest area reported (default 50)",
+       edge_m="slivers this close to the boundary line are ignored (default 6)",
+       exclusion="exclusion zone that fixes it, shown in the message (default Forests)")
+def default_scenery(ctx, opt):
+    """Reads Laminar's global scenery tile (not add-ons) and finds default forests, autogen and
+    roads that the airport's boundary, exclusion zones and buildings do not remove."""
+    from . import default_scenery as ds
+    if not hasattr(ctx, "_default_scenery"):
+        ctx._default_scenery = ds.analyse(ctx.apt, ctx.dsf, float(opt.get("edge_m", 6)))
+    res = ctx._default_scenery
+    if not res:
+        return []
+    what = opt.get("what", "forest_on_built")
+    found = ds.spots(res["canvas"], res[what], float(opt.get("min_m2", 50)))
+    if not found:
+        return []
+    where = ", ".join(f"{a:.0f} m2 at {la:.5f},{lo:.5f}" for a, la, lo in found[:5])
+    more = f" (+{len(found) - 5} more)" if len(found) > 5 else ""
+    return [f"{_DEFAULT_WHAT.get(what, what)}: {where}{more} - add a '{opt.get('exclusion', 'Forests')}' "
+            f"exclusion zone there (or check the boundary)"]
