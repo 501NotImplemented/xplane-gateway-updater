@@ -50,6 +50,11 @@ New-Item -ItemType Junction -Path "$HOME\.claude\skills\xplane-gateway-update" -
 
 ## Commands
 
+Commands take the airport ID used on the Gateway. Usually it is the ICAO code (`UKLL`), but
+many airports have none: then it is the local code (`E46`) or X-Plane's own ID (`XK008Q`,
+`AE-0003`), and the ICAO-only checks (e.g. the 1302 `icao_code` warning) are skipped.
+An airport that is listed but has no scenery yet ("Awaiting Scenery") is started with `gwup new`.
+
 ```powershell
 python -m gwup --help
 ```

@@ -45,6 +45,8 @@ def run(icao: str, source: str = "work") -> dict:
     errors: list[str] = []
     warnings: list[str] = []
     dat = folder / f"{icao}.dat"
+    if not dat.exists():
+        raise SystemExit(f"{dat} not found: run gwup fetch {icao} (or gwup new {icao}) first")
     text = dat.read_text(encoding="utf-8", errors="replace")
     if not re.search(r"^\s*1200\b", text, re.M):
         errors.append("apt.dat version line is not 1200")

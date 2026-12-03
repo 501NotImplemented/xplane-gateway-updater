@@ -320,7 +320,9 @@ def main(argv=None):
         s = sub.add_parser(name, help=help_)
         s.set_defaults(fn=fn)
         if name not in ("lib", "config", "rules"):
-            s.add_argument("icao", type=_icao)
+            s.add_argument("icao", type=_icao, metavar="ID",
+                           help="airport ID as on the Gateway: ICAO (UKLL) or, for airports without "
+                                "one, the local/X-Plane ID (E46, XK008Q, AE-0003)")
         return s
 
     s = sp("config", cmd_config, "show resolved paths (env / gwup.toml / auto-detect)")

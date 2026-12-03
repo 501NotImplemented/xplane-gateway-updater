@@ -16,6 +16,8 @@ $env:PYTHONIOENCODING='utf-8'; python -W ignore -m gwup <команда> <ICAO> 
 
 Робоча тека аеропорту: `<airports_dir>\<ICAO>\` (за замовчуванням `airports\<ICAO>\` у репо) — `original\` (як на Gateway, не чіпати), `work\<ICAO>.dat` + `work\<ICAO>.txt` (те, що правиш), `imagery\`, `package\` (WED-проєкт, у Custom Scenery видно як junction `GWUP_<ICAO>`), `gateway.json`, `notes.md`, `CHANGELOG.md`, `artist_comments.txt`, `REVIEW.md`, `status.json`.
 
+`<ICAO>` скрізь — це ID аеропорту на Gateway: ICAO, а якщо його немає — локальний код (`E46`) або внутрішній ID X-Plane (`XK008Q`, `AE-0003`). Не вимагай 4-літерний ICAO. Аеропорт без жодної сценарії («Awaiting Scenery») — `gwup new <ID>`.
+
 ## Жорсткі правила (не обходити)
 - **Лише ассети Laminar**: шляхи `lib/...` зі стандартних `Resources/default scenery/*/library.txt`, у PUBLIC-секціях (не PRIVATE/DEPRECATED). Жодних кастомних OBJ/текстур/.pol, OpenSceneryX, ортофото, моделей з 3D Warehouse. Пошук: `gwup lib "hangar gabled"`; перевірка: `gwup lib --check lib/...`.
 - Трасуй тільки по ESRI World Imagery (те саме, що WED: View > Slippy Map). Google/Bing не використовувати — це юридично блокує поширення.
