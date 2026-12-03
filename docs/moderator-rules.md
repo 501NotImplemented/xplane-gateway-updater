@@ -73,8 +73,16 @@ departure and arrival zones for both runway ends.
 
 - Look at the layout in WED with *View > Slippy Map > ESRI Imagery*; place WED in
   *Taxi+Flow* / *ATC+Taxi* mode to see ramp-start outlines and AI routes.
-- Taxiway exits: see the X-Plane.org forum guide "How to draw taxiway exits".
-- Roads: road-network editing for the Gateway, with matching road exclusions; minor roads
-  inside the boundary as `lib/airport/ground/roads` lines (e.g. `dark_5m.lin`).
-- Laminar's article "Building better Gateway airports" (developer.x-plane.com) — including
-  "Don't connect ramp starts".
+- Taxiway exits: [How to draw taxiway exits](https://forums.x-plane.org/index.php?/forums/topic/131437-how-to-draw-taxiway-exits/) (X-Plane.org forum; the link the
+  moderator gives most often).
+- Roads: [Road editing for the Scenery Gateway](https://forums.x-plane.org/index.php?/forums/topic/284910-road-editing-for-the-scenery-gateway/): road network with matching road
+  exclusions; minor roads inside the boundary as `lib/airport/ground/roads` lines (e.g. `dark_5m.lin`).
+- Boundary: [How to draw airport boundaries](https://forums.x-plane.org/index.php?/forums/topic/132025-how-to-draw-airport-boundaries/) and the
+  [WED manual, Creating airport boundaries](https://developer.x-plane.com/manuals/wed/#creatingairportboundaries).
+- ATC network: [ATC taxi route authoring](https://developer.x-plane.com/?article=atc-taxi-route-authoring) and
+  [How to draw ATC taxi and ground vehicle networks](https://forums.x-plane.org/index.php?/forums/topic/134591-howto-draw-atc-taxi-and-ground-vehicle-networks/).
+- Laminar's articles [Building better Gateway airports](https://developer.x-plane.com/article/building-better-gateway-airports/) (including "Don't connect ramp
+  starts") and [Tips for getting your airport approved on the Gateway](https://developer.x-plane.com/?article=tips-for-getting-your-airport-approved-on-the-gateway).
+- Terminals: [Terminal Kit](https://developer.x-plane.com/?article=terminal-kit).
+- Drawing quality (snapped nodes, bezier handles): the moderator's
+  [video on drawing taxiways and draped polygons](https://www.youtube.com/watch?v=ARCCwARJAuk&list=PLGRsg_6rB1D4vm0UHvHm6J-rvIyUBGN_K&index=20).

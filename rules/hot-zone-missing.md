@@ -5,3 +5,5 @@ check: hot_zone_missing
 keywords: must be marked active | hot zones for runways
 
 Fix: Add departure and arrival hot zones for both runway ends on routes near the runway.
+
+More: https://developer.x-plane.com/?article=atc-taxi-route-authoring

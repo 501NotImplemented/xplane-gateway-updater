@@ -5,4 +5,4 @@ keywords: boundary does not trace | boundary deviates | does not adhere to conto
 
 Fix: Redraw the boundary along the airport edge on ESRI imagery (WED: View > Slippy Map > ESRI Imagery). The boundary creates the airport terrain in future mesh cuts.
 
-More: https://forums.x-plane.org/index.php?/forums/topic/how-to-draw-airport-boundaries/
+More: https://forums.x-plane.org/index.php?/forums/topic/132025-how-to-draw-airport-boundaries/
