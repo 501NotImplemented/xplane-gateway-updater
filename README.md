@@ -1,0 +1,91 @@
+# XPlaneGatewayUpdater (`gwup`) + Claude skill
+
+Updates an outdated [X-Plane Scenery Gateway](https://gateway.x-plane.com) airport from
+satellite imagery, using Laminar Research library assets only, with a mandatory changelog,
+mandatory WED validation, a local check of the rules moderators most often enforce,
+user review/approval, and an upload done through WED's own uploader.
+
+The repository has two parts:
+
+| Part | Path | What it is |
+| --- | --- | --- |
+| `gwup` | `gwup/` | Python command-line tool (Python 3.11+, see `requirements.txt`) |
+| Claude skill | `skill/xplane-gateway-update/SKILL.md` | The step-by-step workflow Claude follows when it uses `gwup` |
+
+## Setup
+
+```powershell
+git clone <this repo> xplane-gateway-updater
+cd xplane-gateway-updater
+python -m pip install -r requirements.txt
+python -m gwup config          # shows what was detected
+python -m gwup config --init   # writes gwup.toml (git-ignored) for paths that were not found
+```
+
+Paths are resolved in this order: `GWUP_*` environment variables, then `gwup.toml` in the
+repository root (or `$GWUP_CONFIG`, or `<user config dir>/gwup/config.toml`), then
+auto-detection (X-Plane from the installer's `x-plane_install_12.txt`; WED and DSFTool from
+`PATH` or X-Plane's `Utilities` folder). No machine-specific path is stored in the repository.
+
+| Key in `gwup.toml` | Environment variable | Default |
+| --- | --- | --- |
+| `xplane_root` | `GWUP_XPLANE_ROOT` | auto-detected |
+| `wed_exe` | `GWUP_WED_EXE` | `PATH` / `<X-Plane>/Utilities/**/WED.exe` |
+| `dsftool_exe` | `GWUP_DSFTOOL_EXE` | `PATH` / `<X-Plane>/Utilities/**/DSFTool.exe` |
+| `airports_dir` | `GWUP_AIRPORTS_DIR` | `<repo>/airports` (git-ignored) |
+| `cache_dir` | `GWUP_CACHE_DIR` | `<repo>/.cache` (git-ignored) |
+
+### Installing the skill for Claude Code
+
+Set `GWUP_HOME` to the clone, then link the skill folder into your skills directory, so the
+skill and the tool stay in step:
+
+```powershell
+[Environment]::SetEnvironmentVariable('GWUP_HOME', (Get-Location).Path, 'User')
+New-Item -ItemType Junction -Path "$HOME\.claude\skills\xplane-gateway-update" -Target "$PWD\skill\xplane-gateway-update"
+```
+
+(macOS/Linux: `export GWUP_HOME=...` in your shell profile and
+`ln -s "$PWD/skill/xplane-gateway-update" ~/.claude/skills/`.)
+
+## Commands
+
+```powershell
+python -m gwup --help
+```
+
+| Step | Command |
+| --- | --- |
+| Download recommended version | `gwup fetch UKLL` |
+| Summary | `gwup info UKLL -v` |
+| Satellite sheets + overlay | `gwup imagery UKLL --set apron --zoom 18 --bbox s,w,n,e --overlay original work` |
+| Pixels → coordinates | `gwup px2ll UKLL --set apron --sheet r0c0 --points "x,y x,y" --fmt apt --closed` |
+| Place / move DSF objects | `gwup place UKLL --set apron --sheet r0c0 --asset lib/... --points "x,y,hdg"` |
+| Laminar library search | `gwup lib "hangar gabled"` |
+| Gateway pre-check (incl. moderator rules) | `gwup check UKLL` |
+| Moderator rules list | `gwup rules` |
+| Changelog | `gwup changelog UKLL` |
+| Import into WED via local gateway | `gwup wed-import UKLL` |
+| Record WED validation | `gwup wed-validate UKLL` |
+| Review page | `gwup review UKLL` |
+| User approval | `gwup approve UKLL` |
+| Prepare WED upload | `gwup upload-prep UKLL` |
+
+## Design notes
+
+- **Upload** is never done by this tool. Laminar's API page says to upload with WED
+  (direct `PUT /apiv1/scenery` use may lead to bans). `upload-prep` only checks the
+  gates, copies the artist comments and opens WED.
+- **WED import**: WED has no headless mode, but accepts `--gateway_api_url`. `wed-import`
+  serves the edited `work/ICAO.dat` + `ICAO.txt` on a local read-only Gateway clone
+  (uploads to it are refused) with a fresh synthetic scenery ID, so WED's normal
+  *Import from Gateway* puts everything into the airport hierarchy. After saving,
+  the airport's `scenery_id` in `earth.wed.xml` is replaced by the real parent ID.
+- **Asset whitelist** is built from X-Plane's own `default scenery/*/library.txt`
+  (PUBLIC, not PRIVATE/DEPRECATED), cached daily.
+- **Moderator rules** (`gwup/rules.py`) are distilled from the reasons Gateway moderators
+  give when they decline submissions; `gwup check` runs them locally.
+- **Approval** is bound to a hash of `work/` and `earth.wed.xml`; any later edit voids it.
+- Imagery: ESRI World Imagery tiles (as offered in WED), cached locally, used only as a
+  tracing reference and never packaged.
+- `airports/` (downloads, imagery, WED projects) is working data and is never committed.

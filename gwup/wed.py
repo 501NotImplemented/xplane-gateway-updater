@@ -1,0 +1,167 @@
+"""WED integration: package junction, launching, scenery-ID patch, validation report.
+
+WED has no headless mode (only --package and --gateway_api_url), so the GUI steps
+(Import from Gateway, Validate, Save, Upload) are done in WED itself — by the user or
+by Claude through computer use. This module does everything around them.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from . import config, gateway, localgw
+
+
+def package_dir(icao: str) -> Path:
+    return config.airport_dir(icao) / "package"
+
+
+def link_path(icao: str) -> Path:
+    return config.CUSTOM_SCENERY / config.package_name(icao)
+
+
+def is_running() -> bool:
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq WED.exe", "/NH"],
+                         capture_output=True, text=True).stdout
+    return "WED.exe" in out
+
+
+def ensure_package(icao: str, fresh: bool = False) -> Path:
+    """airports/<ICAO>/package, exposed to WED as Custom Scenery/GWUP_<ICAO> (junction)."""
+    pkg = package_dir(icao)
+    if fresh and pkg.exists():
+        if is_running():
+            raise RuntimeError("close WED before resetting the package")
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        pkg.rename(pkg.with_name(f"package_{stamp}"))
+    pkg.mkdir(parents=True, exist_ok=True)
+    link = link_path(icao)
+    if not link.exists():
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(pkg)], check=True,
+                       capture_output=True)
+    return pkg
+
+
+def remove_link(icao: str) -> None:
+    link = link_path(icao)
+    if link.exists():
+        subprocess.run(["cmd", "/c", "rmdir", str(link)], check=True)  # removes the junction only
+
+
+def launch(icao: str, gateway_url: str | None = None) -> subprocess.Popen:
+    # WED's CmdLine parser (src/Utils/CmdLine.cpp) only understands --key=value.
+    args = [str(config.WED_EXE), f"--package={config.package_name(icao)}"]
+    if gateway_url:
+        args.append(f"--gateway_api_url={gateway_url}")
+    return subprocess.Popen(args, cwd=str(config.WED_EXE.parent))
+
+
+def _gw_cache_dir() -> Path:
+    return Path(os.environ["APPDATA"]) / "wed_file_cache" / "scenery_packs" / "GatewayImport"
+
+
+@contextlib.contextmanager
+def isolated_gateway_cache(icao: str):
+    """WED caches Gateway JSON by file path, not by URL: hide the real cache during a
+    local-gateway session and restore it afterwards, so neither side sees the other's data."""
+    cache = _gw_cache_dir()
+    names = ["airports", "airports.cache_object_info", icao.upper()]
+    backup = cache.parent / f"gwup_backup_{icao.upper()}"
+    if backup.exists():  # leftover from a crashed session: restore it first
+        _restore(cache, backup, names)
+    backup.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        if (cache / n).exists():
+            shutil.move(str(cache / n), str(backup / n))
+    try:
+        yield
+    finally:
+        _restore(cache, backup, names)
+
+
+def _restore(cache: Path, backup: Path, names: list[str]) -> None:
+    for n in names:
+        p = cache / n
+        if p.is_dir():
+            shutil.rmtree(p)
+        elif p.exists():
+            p.unlink()
+        if (backup / n).exists():
+            shutil.move(str(backup / n), str(p))
+    shutil.rmtree(backup, ignore_errors=True)
+
+
+def import_session(icao: str) -> None:
+    """Serve the work copy on a local Gateway and run WED against it until WED exits."""
+    if is_running():
+        raise RuntimeError("WED is already running - close it first (it must start with the local gateway URL)")
+    ensure_package(icao)
+    with isolated_gateway_cache(icao):
+        _import_session(icao)
+    print("WED Gateway cache restored.", flush=True)
+    try:
+        print(patch_scenery_id(icao))
+    except FileNotFoundError as e:
+        print(f"not patched: {e}")
+
+
+def _import_session(icao: str) -> None:
+    srv, port = localgw.serve(icao)
+    url = f"http://127.0.0.1:{port}/apiv1/"
+    info = json.loads((config.airport_dir(icao) / "localgw.json").read_text())
+    print(f"local gateway {url}  synthetic scenery id {info['synthetic_scenery_id']}", flush=True)
+    proc = launch(icao, url)
+    print(f"WED started (pid {proc.pid}). In WED: File > Import from Gateway > {icao} > newest "
+          "version (gwup-local) > Import, then File > Save. Close WED when done.", flush=True)
+    proc.wait()
+    srv.shutdown()
+    print("WED closed.", flush=True)
+
+
+def wed_xml(icao: str) -> Path:
+    return package_dir(icao) / "earth.wed.xml"
+
+
+def patch_scenery_id(icao: str) -> str:
+    """Point the airport's scenery_id at the real Gateway parent (replaces synthetic IDs)."""
+    if is_running():
+        raise RuntimeError("close WED first (it would overwrite the file on save)")
+    p = wed_xml(icao)
+    if not p.exists():
+        raise FileNotFoundError(f"{p} - import and save in WED first")
+    parent = gateway.load_meta(icao)["parent_scenery_id"]
+    text = p.read_text(encoding="utf-8")
+    pat = re.compile(r'(<airport\b[^>]*?\bscenery_id=")(-?\d+)(")')
+    found = pat.findall(text)
+    if not found:
+        raise RuntimeError("no <airport scenery_id=...> attribute found in earth.wed.xml")
+    old = sorted({m[1] for m in found})
+    new_text = pat.sub(lambda m: m.group(1) + str(parent) + m.group(3), text)
+    if new_text != text:
+        bak = p.with_suffix(".xml.gwup.bak")
+        bak.write_text(text, encoding="utf-8")
+        p.write_text(new_text, encoding="utf-8")
+    return f"scenery_id {', '.join(old)} -> {parent}"
+
+
+def validation_report(icao: str) -> dict:
+    """Parse validation_report.txt written by WED > Validate (empty file = clean)."""
+    p = package_dir(icao) / "validation_report.txt"
+    if not p.exists():
+        return {"exists": False, "errors": [], "warnings": []}
+    lines = [l.strip() for l in p.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+    warnings = [l for l in lines if l.endswith("(warning only)")]
+    errors = [l for l in lines if l not in warnings]
+    return {"exists": True, "mtime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(p.stat().st_mtime)),
+            "errors": errors, "warnings": warnings}
+
+
+def copy_to_clipboard(text: str) -> None:
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
+                   input=text, text=True, check=True)

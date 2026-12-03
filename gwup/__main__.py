@@ -1,0 +1,350 @@
+"""gwup - update a Scenery Gateway airport from satellite imagery (Laminar assets only).
+
+Pipeline (see SKILL.md):  fetch -> imagery/overlay -> edit work/ -> check -> changelog
+-> wed-import (WED GUI: import + save) -> wed-validate (WED GUI: validate) -> review
+-> [user approves] approve -> upload-prep (WED GUI: upload, only with user's permission)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from . import aptdat, changelog, check, config, dsftxt, gateway, imagery, library, rules, state, wed
+
+
+def _icao(s: str) -> str:
+    return s.strip().upper()
+
+
+def cmd_fetch(a):
+    base = gateway.fetch(a.icao, a.scenery, a.force)
+    meta = gateway.load_meta(a.icao)
+    print(f"downloaded scenery #{meta['parent_scenery_id']} ({meta['scenery'].get('type')}, "
+          f"{meta['scenery'].get('userName')}, {(meta['scenery'].get('dateUploaded') or '')[:10]}) -> {base}")
+    declined = [h for h in meta["history"] if h["Status"] == "Declined" and h.get("moderatorComments")
+                and "newer version" not in h["moderatorComments"]
+                and "Test submission" not in h["moderatorComments"]]
+    if declined:
+        print("Past moderator rejections (avoid these):")
+        for h in declined[:8]:
+            print(f"  #{h['sceneryId']} {h['dateUploaded'][:10]} {h['userName']}: {h['moderatorComments']}")
+    st = state.mark(a.icao, "fetched", scenery_id=meta["parent_scenery_id"])
+    del st
+
+
+def cmd_info(a):
+    folder = config.airport_dir(a.icao) / a.source
+    apt = aptdat.load(folder / f"{a.icao}.dat")
+    dsf = dsftxt.load(folder / f"{a.icao}.txt")
+    print(f"{apt.icao} {apt.name}  elev {apt.elevation_ft} ft")
+    print("meta:", json.dumps(apt.meta, ensure_ascii=False))
+    for r in apt.runways:
+        e = r["ends"]
+        print(f"runway {e[0]['name']}/{e[1]['name']} {r['surface']} {r['width']:.0f} m x "
+              f"{aptdat.dist_m(e[0]['pos'], e[1]['pos']):.0f} m")
+    print(f"helipads {len(apt.helipads)}, pavements {len(apt.pavements)} "
+          f"({sum(p.area_m2() for p in apt.pavements):,.0f} m²), lines {len(apt.lines)}, "
+          f"boundaries {len(apt.boundaries)}, signs {len(apt.signs)}, startups {len(apt.startups)}, "
+          f"taxi {len(apt.taxi_nodes)}n/{len(apt.taxi_edges)}e, freqs {len(apt.freqs)}")
+    kinds = {}
+    for p in dsf.polygons:
+        kinds[p.kind] = kinds.get(p.kind, 0) + 1
+    print(f"DSF: objects {len(dsf.objects)}, polygons {kinds}, exclusions {len(dsf.exclusions())}")
+    for i, p in enumerate(apt.pavements):
+        if a.verbose:
+            print(f"  pav[{i}] line {p.line_no} '{p.name}' {p.surface} {p.area_m2():,.0f} m²")
+
+
+def cmd_imagery(a):
+    bb = tuple(float(x) for x in a.bbox.split(",")) if a.bbox else imagery.airport_bbox(a.icao, a.margin)
+    zoom = a.zoom or imagery.auto_zoom(bb, a.max_px)
+    idx = imagery.make_set(a.icao, a.set, bb, zoom, a.sheet_px)
+    print(f"set '{a.set}': zoom {zoom}, {len(idx['sheets'])} sheet(s), "
+          f"~{idx['sheets'][0]['m_per_px']} m/px -> {imagery.set_dir(a.icao, a.set)}")
+    for src in a.overlay:
+        for p in imagery.overlay_set(a.icao, a.set, src, not a.no_labels):
+            print("  ", p)
+
+
+def cmd_overlay(a):
+    for p in imagery.overlay_set(a.icao, a.set, a.source, not a.no_labels):
+        print(p)
+
+
+def _parse_pts(s: str) -> list[tuple[float, float]]:
+    return [tuple(float(v) for v in p.split(",")) for p in s.replace(";", " ").split()]
+
+
+def cmd_px2ll(a):
+    pts = [imagery.px2ll(a.icao, a.set, a.sheet, x, y) for x, y in _parse_pts(a.points)]
+    n = len(pts)
+    for i, (la, lo) in enumerate(pts):
+        if a.fmt == "apt":
+            code = "111"
+            if i == n - 1:
+                code = "113" if a.closed else "115"
+            print(f"{code} {la:.8f} {lo:.8f}" + (f" {a.line_attr}" if a.line_attr else ""))
+        elif a.fmt == "dsf":
+            print(f"POLYGON_POINT {lo:.9f} {la:.9f}")
+        else:
+            print(f"{la:.8f} {lo:.8f}")
+
+
+def cmd_ll2px(a):
+    for la, lo in _parse_pts(a.points):
+        x, y = imagery.ll2px(a.icao, a.set, a.sheet, la, lo)
+        print(f"{x:.1f},{y:.1f}")
+
+
+def cmd_place(a):
+    from . import place
+    res = place.apply(a.icao, a.set, a.sheet, a.asset, place.parse_spec(a.points),
+                      [int(x.lstrip("o")) for x in a.reuse.split(",")] if a.reuse else None,
+                      [int(x.lstrip("o")) for x in a.remove.split(",")] if a.remove else None)
+    print(res)
+
+
+def cmd_lib(a):
+    if a.check:
+        print(json.dumps(library.classify(set(a.check)), indent=1))
+    else:
+        for p in library.search(a.term, a.limit):
+            print(p)
+
+
+def cmd_check(a):
+    res = check.run(a.icao, a.source)
+    print(check.format_report(res))
+    if a.source == "work":
+        state.mark(a.icao, "checked", work_hash=state.work_hash(a.icao),
+                   errors=len(res["errors"]), warnings=len(res["warnings"]))
+    sys.exit(1 if res["errors"] else 0)
+
+
+def _wed_status(icao: str) -> str:
+    st = state.load(icao)
+    v = st.get("wed_validated")
+    if v and v.get("content_hash") == state.content_hash(icao):
+        return f"passed ({v['warnings']} warning(s)) on {v['at']}"
+    return "not yet passed for the current files"
+
+
+def cmd_changelog(a):
+    cl, ac = changelog.write(a.icao, _wed_status(a.icao))
+    print(cl.read_text(encoding="utf-8"))
+    print("---- artist comments ----")
+    print(ac.read_text(encoding="utf-8"))
+
+
+def cmd_wed_import(a):
+    wed.import_session(a.icao)
+    state.mark(a.icao, "wed_imported", work_hash=state.work_hash(a.icao))
+
+
+def cmd_patch(a):
+    print(wed.patch_scenery_id(a.icao))
+
+
+def cmd_wed_open(a):
+    if wed.is_running():
+        sys.exit("WED is already running")
+    wed.ensure_package(a.icao)
+    p = wed.launch(a.icao)
+    print(f"WED started (pid {p.pid}) with package {config.package_name(a.icao)}")
+
+
+def cmd_wed_validate(a):
+    rep = wed.validation_report(a.icao)
+    xml = wed.wed_xml(a.icao)
+    if not xml.exists():
+        sys.exit("no earth.wed.xml - run wed-import first")
+    if not rep["exists"]:
+        sys.exit("no validation_report.txt - run File > Validate in WED (export target: Airport Scenery Gateway)")
+    rpt = wed.package_dir(a.icao) / "validation_report.txt"
+    if rpt.stat().st_mtime < xml.stat().st_mtime:
+        sys.exit("validation_report.txt is older than earth.wed.xml - validate again after the last save")
+    st = state.load(a.icao)
+    imp = st.get("wed_imported", {})
+    if imp.get("work_hash") != state.work_hash(a.icao):
+        sys.exit("work/ files changed after the last wed-import - re-import before validating")
+    print(f"WED report {rep['mtime']}: {len(rep['errors'])} error(s), {len(rep['warnings'])} warning(s)")
+    for e in rep["errors"]:
+        print("  ERROR  ", e)
+    for w in rep["warnings"]:
+        print("  WARNING", w)
+    if rep["errors"]:
+        state.mark(a.icao, "wed_failed", errors=rep["errors"])
+        sys.exit(1)
+    state.mark(a.icao, "wed_validated", content_hash=state.content_hash(a.icao),
+               warnings=len(rep["warnings"]), warning_lines=rep["warnings"])
+    print("WED validation PASSED for the current files.")
+
+
+def cmd_review(a):
+    icao = a.icao
+    base = config.airport_dir(icao)
+    res = check.run(icao)
+    cl, ac = changelog.write(icao, _wed_status(icao))
+    st = state.load(icao)
+    sets = sorted(p.name for p in (base / "imagery").glob("*") if p.is_dir()) if (base / "imagery").exists() else []
+    lines = [f"# Review: {icao}", "", f"Content hash: `{state.content_hash(icao)}`", "",
+             f"- Pre-check: {len(res['errors'])} error(s), {len(res['warnings'])} warning(s)",
+             f"- WED validation: {_wed_status(icao)}",
+             f"- Approved: {'yes (' + st['approved']['at'] + ')' if st.get('approved', {}).get('content_hash') == state.content_hash(icao) else 'no'}",
+             "", "## Before / after", ""]
+    for s in sets:
+        idx = imagery.load_index(icao, s)
+        for sh in idx["sheets"]:
+            for src in ("original", "work"):
+                p = imagery.set_dir(icao, s) / f"{sh['id']}_{src}.png"
+                if p.exists():
+                    lines.append(f"![{s} {sh['id']} {src}](imagery/{s}/{p.name})")
+            lines.append("")
+    if res["warnings"]:
+        lines += ["## Pre-check warnings", ""] + [f"- {w}" for w in res["warnings"]] + [""]
+    lines += ["## Moderator checklist (manual)", ""]
+    lines += [f"- [ ] {r.title} — {r.fix}" for r in rules.MANUAL] + [""]
+    lines += ["## Changelog", "", cl.read_text(encoding="utf-8"), "",
+              "## Artist comments (for the upload dialog)", "", "```",
+              ac.read_text(encoding="utf-8").strip(), "```"]
+    out = base / "REVIEW.md"
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(out)
+
+
+def cmd_approve(a):
+    icao = a.icao
+    v = state.load(icao).get("wed_validated")
+    h = state.content_hash(icao)
+    if not v or v.get("content_hash") != h:
+        sys.exit("refused: WED validation has not passed for the current files")
+    if check.run(icao)["errors"]:
+        sys.exit("refused: pre-check has errors")
+    state.mark(icao, "approved", content_hash=h, by=a.by)
+    print(f"approved content {h}")
+
+
+def cmd_upload_prep(a):
+    icao = a.icao
+    st = state.load(icao)
+    h = state.content_hash(icao)
+    if st.get("approved", {}).get("content_hash") != h:
+        sys.exit("refused: current files are not the approved ones (run review/approve again)")
+    if st.get("wed_validated", {}).get("content_hash") != h:
+        sys.exit("refused: WED validation is not current")
+    same, now = gateway.is_still_recommended(icao)
+    if not same:
+        sys.exit(f"refused: Gateway recommended version changed to #{now} since download - merge first")
+    apt = gateway.airport(icao)
+    if apt.get("checkedOutBy"):
+        print(f"WARNING: checked out by {apt['checkedOutBy']} until {apt.get('checkOutEndDate')}")
+    ac = (config.airport_dir(icao) / "artist_comments.txt").read_text(encoding="utf-8")
+    wed.copy_to_clipboard(ac)
+    print("Artist comments copied to clipboard:\n" + ac)
+    if not a.no_launch:
+        if wed.is_running():
+            print("WED is running - make sure it was NOT started with the local gateway URL.")
+        else:
+            wed.launch(icao)
+            print("WED started against the real Gateway.")
+    print("In WED: select the airport, File > Upload to Gateway (target 'Airport Scenery Gateway'),"
+          " paste comments, log in, Upload. Then run: gwup uploaded", icao, "<sceneryId>")
+
+
+def cmd_uploaded(a):
+    state.mark(a.icao, "uploaded", scenery_id=a.scenery_id, content_hash=state.content_hash(a.icao))
+    print("recorded")
+
+
+def cmd_config(a):
+    if a.init:
+        print("template:", config.init_file())
+    print("config file:", config.config_file() or "(none)")
+    for k, v, src in config.describe():
+        print(f"  {k:13} {v}  [{src or '-'}]")
+
+
+def cmd_status(a):
+    st = state.load(a.icao)
+    print(json.dumps(st, indent=1, ensure_ascii=False))
+    print("current content hash:", state.content_hash(a.icao), " work hash:", state.work_hash(a.icao))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="gwup", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def sp(name, fn, help_):
+        s = sub.add_parser(name, help=help_)
+        s.set_defaults(fn=fn)
+        if name not in ("lib", "config", "rules"):
+            s.add_argument("icao", type=_icao)
+        return s
+
+    s = sp("config", cmd_config, "show resolved paths (env / gwup.toml / auto-detect)")
+    s.add_argument("--init", action="store_true", help="write a gwup.toml template in the repo root")
+    sp("rules", lambda a: print(rules.describe()), "list moderator rules checked by 'check' + manual checklist")
+    s = sp("fetch", cmd_fetch, "download recommended Gateway scenery into airports/<ICAO>")
+    s.add_argument("--scenery", type=int)
+    s.add_argument("--force", action="store_true")
+    s = sp("info", cmd_info, "summary of original/ or work/")
+    s.add_argument("--source", default="work", choices=["work", "original"])
+    s.add_argument("-v", "--verbose", action="store_true")
+    s = sp("imagery", cmd_imagery, "download satellite sheets (+ overlays)")
+    s.add_argument("--set", default="overview")
+    s.add_argument("--zoom", type=int)
+    s.add_argument("--max-px", type=int, default=1400, help="auto zoom: whole bbox fits this size")
+    s.add_argument("--sheet-px", type=int, default=1400)
+    s.add_argument("--margin", type=float, default=150.0)
+    s.add_argument("--bbox", help="south,west,north,east")
+    s.add_argument("--overlay", nargs="*", default=["original"], choices=["original", "work"])
+    s.add_argument("--no-labels", action="store_true")
+    s = sp("overlay", cmd_overlay, "redraw layout on an imagery set")
+    s.add_argument("--set", default="overview")
+    s.add_argument("--source", default="work", choices=["work", "original"])
+    s.add_argument("--no-labels", action="store_true")
+    s = sp("px2ll", cmd_px2ll, "sheet pixels -> lat/lon (apt.dat 111/113, DSF POLYGON_POINT)")
+    s.add_argument("--set", required=True)
+    s.add_argument("--sheet", required=True)
+    s.add_argument("--points", required=True, help='"x,y x,y ..."')
+    s.add_argument("--fmt", default="ll", choices=["ll", "apt", "dsf"])
+    s.add_argument("--closed", action="store_true")
+    s.add_argument("--line-attr", default="", help="apt.dat line/light codes appended to nodes")
+    s = sp("ll2px", cmd_ll2px, "lat/lon -> sheet pixels")
+    s.add_argument("--set", required=True)
+    s.add_argument("--sheet", required=True)
+    s.add_argument("--points", required=True, help='"lat,lon lat,lon ..."')
+    s = sp("place", cmd_place, "add/move DSF objects at sheet pixels (x,y,heading)")
+    s.add_argument("--set", required=True)
+    s.add_argument("--sheet", required=True)
+    s.add_argument("--asset", required=True, help="Laminar library path")
+    s.add_argument("--points", required=True, help='"x,y,hdg x,y,hdg ..."')
+    s.add_argument("--reuse", help="existing objects of the same asset to move first, e.g. o151,o153")
+    s.add_argument("--remove", help="objects to delete, e.g. o155")
+    s = sp("lib", cmd_lib, "search Laminar public library / check paths")
+    s.add_argument("term", nargs="?", default="")
+    s.add_argument("--limit", type=int, default=60)
+    s.add_argument("--check", nargs="*")
+    s = sp("check", cmd_check, "Gateway pre-validation (exit 1 on errors)")
+    s.add_argument("--source", default="work", choices=["work", "original"])
+    sp("changelog", cmd_changelog, "write CHANGELOG.md + artist_comments.txt")
+    sp("wed-import", cmd_wed_import, "local gateway + WED; import & save in WED (blocks until WED exits)")
+    sp("patch-scenery-id", cmd_patch, "set airport scenery_id in earth.wed.xml to the Gateway parent")
+    sp("wed-open", cmd_wed_open, "open the package in WED (real Gateway URL)")
+    sp("wed-validate", cmd_wed_validate, "read WED validation_report.txt and record the result")
+    sp("review", cmd_review, "write REVIEW.md (before/after, changelog, validation)")
+    s = sp("approve", cmd_approve, "record the USER's approval of the current content")
+    s.add_argument("--by", default="user")
+    s = sp("upload-prep", cmd_upload_prep, "gate checks, comments to clipboard, open WED for upload")
+    s.add_argument("--no-launch", action="store_true")
+    s = sp("uploaded", cmd_uploaded, "record the new Gateway scenery id after upload")
+    s.add_argument("scenery_id", type=int)
+    sp("status", cmd_status, "pipeline state")
+    a = p.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
