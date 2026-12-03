@@ -73,10 +73,7 @@ def run(icao: str, source: str = "work") -> dict:
         warnings.append("1302 country should look like 'UKR Ukraine' (ISO3166 alpha-3 + name)")
 
     # --- library assets (Laminar only)
-    cls = library.classify(dsf.assets())
-    for k in ("private", "deprecated", "embargoed", "unknown"):
-        for a in cls[k]:
-            errors.append(f"asset not allowed on Gateway ({k}): {a}")
+    cls = library.classify(dsf.assets())   # findings come from rule library-assets (rules/library-assets.md)
     if dsf.raster_defs:
         errors.append("DSF contains raster data (orthophoto/terrain) - not allowed")
     for o in dsf.objects:

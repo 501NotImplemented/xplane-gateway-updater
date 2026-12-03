@@ -39,7 +39,8 @@ evaluated", "Artist has submitted a newer version", checkout locks, test/WIP upl
 
 ## How the checks work
 
-`gwup check <ICAO>` runs the automatic rules (`gwup/rules.py`) together with the general
+`gwup check <ICAO>` runs the automatic rules (one file each in `rules/`, see
+[rules/README.md](../rules/README.md) for adding one) together with the general
 pre-check; findings carry the rule id, e.g. `[ramp-airlines]`. Rules marked *error* are
 reasons moderators decline for and must be fixed; *warning* rules are heuristics to look at.
 `gwup rules` lists every rule with the fix moderators ask for. Manual items are written as a

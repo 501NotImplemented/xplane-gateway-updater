@@ -214,7 +214,7 @@ def cmd_review(a):
     if res["warnings"]:
         lines += ["## Pre-check warnings", ""] + [f"- {w}" for w in res["warnings"]] + [""]
     lines += ["## Moderator checklist (manual)", ""]
-    lines += [f"- [ ] {r.title} — {r.fix}" for r in rules.MANUAL] + [""]
+    lines += [f"- [ ] {r.title} — {r.fix}" for r in rules.manual()] + [""]
     lines += ["## Changelog", "", cl.read_text(encoding="utf-8"), "",
               "## Artist comments (for the upload dialog)", "", "```",
               ac.read_text(encoding="utf-8").strip(), "```"]
@@ -279,6 +279,24 @@ def cmd_uploaded(a):
     print("recorded")
 
 
+def cmd_rules(a):
+    from .rules import mine
+    if a.checks:
+        print(rules.describe_checks())
+    elif a.lint:
+        problems = rules.lint()
+        print("\n".join(problems) or f"{len(rules.load())} rule(s), no problems")
+        sys.exit(1 if problems else 0)
+    elif a.collect:
+        print("comments ->", mine.collect(min_submissions=a.min_submissions, limit=a.limit))
+    elif a.mine is not None:
+        from pathlib import Path
+        path = Path(a.mine) if a.mine else mine.default_dir() / "comments.jsonl"
+        print(mine.mine(rules.load(), path, a.since))
+    else:
+        print(rules.describe())
+
+
 def cmd_config(a):
     if a.init:
         print("template:", config.init_file())
@@ -307,7 +325,15 @@ def main(argv=None):
 
     s = sp("config", cmd_config, "show resolved paths (env / gwup.toml / auto-detect)")
     s.add_argument("--init", action="store_true", help="write a gwup.toml template in the repo root")
-    sp("rules", lambda a: print(rules.describe()), "list moderator rules checked by 'check' + manual checklist")
+    s = sp("rules", cmd_rules, "list moderator rules (rules/*.md), checks, lint, collect/mine moderator comments")
+    s.add_argument("--checks", action="store_true", help="list the checks a rule file can use, with parameters")
+    s.add_argument("--lint", action="store_true", help="validate the rule files")
+    s.add_argument("--collect", action="store_true", help="collect moderator comments from Gateway airport pages")
+    s.add_argument("--min-submissions", type=int, default=4, help="--collect: airports with at least N submissions")
+    s.add_argument("--limit", type=int, help="--collect: read at most N airport pages")
+    s.add_argument("--mine", nargs="?", const="", metavar="COMMENTS_JSONL",
+                   help="report which moderator comments the rules cover (default: collected comments)")
+    s.add_argument("--since", default="", help="--mine: only comments from this date on (YYYY-MM-DD)")
     s = sp("fetch", cmd_fetch, "download recommended Gateway scenery into airports/<ICAO>")
     s.add_argument("--scenery", type=int)
     s.add_argument("--force", action="store_true")

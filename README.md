@@ -64,7 +64,8 @@ python -m gwup --help
 | Place / move DSF objects | `gwup place UKLL --set apron --sheet r0c0 --asset lib/... --points "x,y,hdg"` |
 | Laminar library search | `gwup lib "hangar gabled"` |
 | Gateway pre-check (incl. moderator rules) | `gwup check UKLL` |
-| Moderator rules list | `gwup rules` |
+| Moderator rules list / ready-made checks / lint | `gwup rules`, `gwup rules --checks`, `gwup rules --lint` |
+| Collect moderator comments, find uncovered ones | `gwup rules --collect`, `gwup rules --mine` |
 | Changelog | `gwup changelog UKLL` |
 | Import into WED via local gateway | `gwup wed-import UKLL` |
 | Record WED validation | `gwup wed-validate UKLL` |
@@ -84,8 +85,10 @@ python -m gwup --help
   the airport's `scenery_id` in `earth.wed.xml` is replaced by the real parent ID.
 - **Asset whitelist** is built from X-Plane's own `default scenery/*/library.txt`
   (PUBLIC, not PRIVATE/DEPRECATED), cached daily.
-- **Moderator rules** (`gwup/rules.py`) are distilled from the reasons Gateway moderators
-  give when they decline submissions; `gwup check` runs them locally.
+- **Moderator rules** are distilled from the reasons Gateway moderators give when they
+  decline submissions; `gwup check` runs them locally. Each rule is a short text (or JSON) file
+  in [`rules/`](rules/README.md) that anyone can add without code; it names one of the
+  ready-made checks in `gwup/rules/checks.py` or, without a check, becomes a manual review item.
 - **New airports**: `gwup new` seeds runways from X-Plane CIFP (the data WED validates
   against), name/city/width/surface/frequencies from OurAirports (public domain), Gateway-style
   country/region metadata voted from nearby Gateway airports, and a placeholder boundary that
