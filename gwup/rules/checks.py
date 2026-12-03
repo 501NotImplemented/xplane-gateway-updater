@@ -476,7 +476,45 @@ def ramp_incursion_objects(ctx, opt):
 
 
 
-@check("texture_heading", "Directional pavement textures left at heading 0 on rotated pavements",
+_MOVABLE = "*/aircraft/*,*/Vehicles/*,*/vehicles/*,*/Ramp_Equipment/*,*/deicing/*,*/fire_department/*,*/Fueling_Stations/*"
+
+
+@check("objects_overlap", "Parked aircraft, vehicles and ramp equipment whose real models overlap",
+       assets=f"comma-separated globs of the assets compared (default {_MOVABLE})",
+       min_m2="smallest overlap reported, m2 (default 3: footprints are rasterised on a 0.5 m grid, so bare touching can count 1-2 m2)")
+def objects_overlap(ctx, opt):
+    """Uses the model's real plan view (Laminar .obj mesh), not the placement point: a static
+    aircraft's origin is its nose gear, so most of the body lies behind the point."""
+    from .. import objshape
+    pats = opt.get("assets") or _MOVABLE
+    pats = [p.strip() for p in pats.split(",")] if isinstance(pats, str) else list(pats)
+    res, min_m2 = 0.5, float(opt.get("min_m2", 3))
+    items = []
+    for i, o in enumerate(ctx.dsf.objects):
+        if not _matches(o.asset, pats):
+            continue
+        ext = objshape.extent(o.asset)
+        if not ext:
+            continue
+        x, y = ctx.fr.xy(o.pos)
+        r = max(math.hypot(a, b) for a in ext[:2] for b in ext[2:])
+        items.append((i, o, x, y, r))
+    cache, bad = {}, []
+    for k, (i, o, x, y, r) in enumerate(items):
+        for j, p, x2, y2, r2 in items[k + 1:]:
+            if math.hypot(x - x2, y - y2) >= r + r2:
+                continue
+            for n, q, qx, qy in ((i, o, x, y), (j, p, x2, y2)):
+                if n not in cache:
+                    cache[n] = objshape.cells(q.asset, qx, qy, q.heading, res) or set()
+            m2 = len(cache[i] & cache[j]) * res * res
+            if m2 >= min_m2:
+                bad.append(f"o{i}/o{j} {m2:.0f} m2")
+    return [f"{len(bad)} pair(s) of objects overlap (real model footprints): {', '.join(bad[:12])}"
+            + (" ..." if len(bad) > 12 else "")] if bad else []
+
+
+@check("texture_heading","Directional pavement textures left at heading 0 on rotated pavements",
        min_deg="smallest misalignment reported (default 15)")
 def texture_heading(ctx, opt):
     """Directional pavement textures with heading 0 although the polygon is not N-S/E-W aligned."""

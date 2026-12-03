@@ -10,7 +10,7 @@ import math
 import re
 from pathlib import Path
 
-from . import aptdat, config, imagery, library
+from . import aptdat, config, imagery, library, objshape
 
 
 def _objects_lines(lines: list[str]) -> list[int]:
@@ -27,9 +27,12 @@ def parse_spec(s: str) -> list[tuple[float, float, float]]:
 
 def apply(icao: str, set_name: str, sheet: str, asset: str,
           targets: list[tuple[float, float, float]], reuse: list[int] | None = None,
-          remove: list[int] | None = None) -> dict:
+          remove: list[int] | None = None, center: bool = False) -> dict:
     """Place `asset` at targets. Objects listed in `reuse` (same asset) are moved to the
-    nearest targets first; remaining targets become new objects; `remove` deletes objects."""
+    nearest targets first; remaining targets become new objects; `remove` deletes objects.
+    center=True: each target is where the middle of the model's footprint should be (read the
+    vehicle's / aircraft's centre off the imagery); otherwise it is the model's origin, which
+    for static aircraft is the nose gear."""
     if library.load().get(asset) != "public":
         raise ValueError(f"{asset} is not a public Laminar library path")
     p = config.airport_dir(icao) / "work" / f"{icao}.txt"
@@ -43,6 +46,17 @@ def apply(icao: str, set_name: str, sheet: str, asset: str,
         lines.insert(last_def + 1, f"OBJECT_DEF {asset}")
         def_idx = len(defs)
         obj_lines = _objects_lines(lines)
+    if center:   # targets are footprint centres: shift each to the model's origin
+        ext = objshape.extent(asset)
+        if not ext:
+            raise ValueError(f"no mesh for {asset}; --center needs a plain .obj")
+        sh = next(s for s in imagery.load_index(icao, set_name)["sheets"] if s["id"] == sheet)
+        cx, cz = (ext[0] + ext[1]) / 2 / sh["m_per_px"], (ext[2] + ext[3]) / 2 / sh["m_per_px"]
+        moved_t = []
+        for x, y, h in targets:
+            c, s = math.cos(math.radians(h)), math.sin(math.radians(h))
+            moved_t.append((x - (cx * c - cz * s), y - (cx * s + cz * c), h))
+        targets = moved_t
     pts = [(*imagery.px2ll(icao, set_name, sheet, x, y), h) for x, y, h in targets]
 
     moved, free = [], list(range(len(pts)))

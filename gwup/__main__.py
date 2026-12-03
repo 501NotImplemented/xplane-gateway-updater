@@ -111,7 +111,8 @@ def cmd_place(a):
     from . import place
     res = place.apply(a.icao, a.set, a.sheet, a.asset, place.parse_spec(a.points),
                       [int(x.lstrip("o")) for x in a.reuse.split(",")] if a.reuse else None,
-                      [int(x.lstrip("o")) for x in a.remove.split(",")] if a.remove else None)
+                      [int(x.lstrip("o")) for x in a.remove.split(",")] if a.remove else None,
+                      center=a.center)
     print(res)
 
 
@@ -381,6 +382,9 @@ def main(argv=None):
     s.add_argument("--points", required=True, help='"x,y,hdg x,y,hdg ..."')
     s.add_argument("--reuse", help="existing objects of the same asset to move first, e.g. o151,o153")
     s.add_argument("--remove", help="objects to delete, e.g. o155")
+    s.add_argument("--center", action="store_true",
+                   help="points are the centre of the vehicle/aircraft on the imagery, not the model "
+                        "origin (static aircraft: origin = nose gear)")
     s = sp("lib", cmd_lib, "search Laminar public library / check paths")
     s.add_argument("term", nargs="?", default="")
     s.add_argument("--limit", type=int, default=60)

@@ -29,13 +29,25 @@ evaluated", "Artist has submitted a newer version", checkout locks, test/WIP upl
 | 16 | Not derived from the recommended submission | 39 | `derive-recommended` |
 | 17 | Taxiway texture heading not set | 33 | `texture-heading` |
 | 18 | Unnecessary exclusion zones | 31 | `exclusions-excess` |
-| 19 | 3D assets / layout do not match ESRI imagery | 27 | manual `assets-match-imagery` |
+| 19 | 3D assets / layout do not match ESRI imagery | 27 | manual `assets-match-imagery`; `objects-overlap` (aircraft/vehicles clipping each other) |
 | 20 | Runway shoulders made from polygons | 26 | `runway-shoulder-polys` |
 | 21 | More than 3 airlines per ramp start | 24 | `ramp-airlines` |
 | 22 | Taxi-route topology: doubled nodes, crossings, broken network | 16 | `double-nodes`, `crossing-edges` |
 | 23 | Large `lib/airport/ground/terrain` polygons | 15 | `large-terrain-polys` |
 | 24 | Ramp operation type/airlines on misc, hangar or helipad starts | 10 | `ramp-ops-type` |
 | 25 | Red (hot) routes away from the hold-short lines | 10 | `hot-zone-far` |
+
+### Parked aircraft and vehicles: real footprints
+
+A library object is placed by its reference point, which is not its middle: Laminar's static
+aircraft are anchored at the nose gear (a DC-10 body reaches 48 m behind it, a fighter 13 m),
+trucks near the front axle. Placing that point on the middle of an aircraft on the imagery
+shifts the whole model backwards. `gwup overlay` therefore draws every object's real plan view
+(yellow outline, from the Laminar .obj mesh; ground shadow planes left out; for paths with
+several random variants, such as `fighter_a` = F-15EX or F/A-18E, the union of all of them).
+`gwup place --center` takes the middle of the aircraft or vehicle on the sheet and computes the
+reference point itself, and the `objects-overlap` rule (check `objects_overlap`) reports pairs of
+aircraft, vehicles and ramp equipment whose outlines overlap by 3 m² or more.
 
 ### Default-scenery incursions (forests, autogen, roads)
 

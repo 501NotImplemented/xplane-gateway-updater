@@ -80,9 +80,9 @@ python -m gwup --help
 | Download recommended version | `gwup fetch UKLL` |
 | Seed a new airport (not on the Gateway yet) | `gwup new CYAC` or `gwup new XXXX --lat 50.41 --lon 30.44 --name "..."` |
 | Summary | `gwup info UKLL -v` |
-| Satellite sheets + overlay | `gwup imagery UKLL --set apron --zoom 18 --bbox s,w,n,e --overlay original work` |
+| Satellite sheets + overlay | `gwup imagery UKLL --set apron --zoom 18 --bbox s,w,n,e --overlay original work` (at ≤ 0.8 m/px every object is drawn with its real model outline, yellow) |
 | Pixels → coordinates | `gwup px2ll UKLL --set apron --sheet r0c0 --points "x,y x,y" --fmt apt --closed` |
-| Place / move DSF objects | `gwup place UKLL --set apron --sheet r0c0 --asset lib/... --points "x,y,hdg"` |
+| Place / move DSF objects | `gwup place UKLL --set apron --sheet r0c0 --asset lib/... --points "x,y,hdg" [--center]` (`--center`: the points are the middle of the aircraft/vehicle on the imagery; without it they are the model's reference point, which for static aircraft is the nose gear) |
 | Laminar library search | `gwup lib "hangar gabled"` |
 | Gateway pre-check (incl. moderator rules) | `gwup check UKLL` |
 | Moderator rules list / ready-made checks / lint | `gwup rules`, `gwup rules --checks`, `gwup rules --lint` |

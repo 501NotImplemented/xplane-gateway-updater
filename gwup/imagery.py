@@ -228,6 +228,13 @@ def draw_layout(img: Image.Image, to_px, apt: aptdat.Airport, dsf: dsftxt.DsfTex
         x, y = to_px(*s["pos"])
         d.rectangle((x - 3, y - 3, x + 3, y + 3), fill=COL["sign"] + (255,))
     r = 4 if detail else 1.5
+    if detail:   # real plan-view footprints (origin != centre: aircraft origin is the nose gear)
+        from . import objshape
+        for o in dsf.objects:
+            x, y = to_px(o.lat, o.lon)
+            if -200 < x < base.width + 200 and -200 < y < base.height + 200:
+                objshape.paste(layer, o.asset, x, y, o.heading, m_per_px, (255, 230, 60))
+    r = 2.5 if detail else 1.5
     for i, o in enumerate(dsf.objects):
         x, y = to_px(o.lat, o.lon)
         d.ellipse((x - r, y - r, x + r, y + r), fill=COL["object"] + (255,))
