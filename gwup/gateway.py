@@ -88,5 +88,10 @@ def load_meta(icao: str) -> dict:
 def is_still_recommended(icao: str) -> tuple[bool, int | None]:
     """True if nobody published a newer recommended version since our download."""
     meta = load_meta(icao)
-    now = airport(icao).get("recommendedSceneryId")
+    try:
+        now = airport(icao).get("recommendedSceneryId")
+    except requests.HTTPError as e:
+        if meta.get("new_airport") and e.response is not None and e.response.status_code == 404:
+            return True, None   # still not on the Gateway
+        raise
     return now == meta["parent_scenery_id"], now

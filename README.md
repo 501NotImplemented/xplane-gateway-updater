@@ -57,6 +57,7 @@ python -m gwup --help
 | Step | Command |
 | --- | --- |
 | Download recommended version | `gwup fetch UKLL` |
+| Seed a new airport (not on the Gateway yet) | `gwup new CYAC` or `gwup new XXXX --lat 50.41 --lon 30.44 --name "..."` |
 | Summary | `gwup info UKLL -v` |
 | Satellite sheets + overlay | `gwup imagery UKLL --set apron --zoom 18 --bbox s,w,n,e --overlay original work` |
 | Pixels → coordinates | `gwup px2ll UKLL --set apron --sheet r0c0 --points "x,y x,y" --fmt apt --closed` |
@@ -85,6 +86,11 @@ python -m gwup --help
   (PUBLIC, not PRIVATE/DEPRECATED), cached daily.
 - **Moderator rules** (`gwup/rules.py`) are distilled from the reasons Gateway moderators
   give when they decline submissions; `gwup check` runs them locally.
+- **New airports**: `gwup new` seeds runways from X-Plane CIFP (the data WED validates
+  against), name/city/width/surface/frequencies from OurAirports (public domain), Gateway-style
+  country/region metadata voted from nearby Gateway airports, and a placeholder boundary that
+  `check` rejects until it is traced. It warns when a Gateway airport with another ID lies
+  within 3 km (likely a duplicate). The WED import then has no parent (`scenery_id` -1).
 - **Approval** is bound to a hash of `work/` and `earth.wed.xml`; any later edit voids it.
 - Imagery: ESRI World Imagery tiles (as offered in WED), cached locally, used only as a
   tracing reference and never packaged.

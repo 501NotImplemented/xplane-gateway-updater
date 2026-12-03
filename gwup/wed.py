@@ -136,6 +136,8 @@ def patch_scenery_id(icao: str) -> str:
     if not p.exists():
         raise FileNotFoundError(f"{p} - import and save in WED first")
     parent = gateway.load_meta(icao)["parent_scenery_id"]
+    if parent is None:  # new airport: no Gateway parent (WED's "none" value)
+        parent = -1
     text = p.read_text(encoding="utf-8")
     pat = re.compile(r'(<airport\b[^>]*?\bscenery_id=")(-?\d+)(")')
     found = pat.findall(text)

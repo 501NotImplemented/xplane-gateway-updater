@@ -33,6 +33,16 @@ def cmd_fetch(a):
     del st
 
 
+def cmd_new(a):
+    from . import newapt
+    res = newapt.create(a.icao, a.lat, a.lon, a.name, a.city, a.elev_ft, not a.no_ourairports, a.force)
+    print(f"seeded new airport {a.icao} -> {res['dir']} ({res['runways']} runway(s))")
+    for line in res["report"]:
+        print("  -", line)
+    state.mark(a.icao, "fetched", scenery_id=None, new_airport=True)
+    print("Next: gwup imagery", a.icao, "--set overview; trace boundary, pavements, ATC network, objects.")
+
+
 def cmd_info(a):
     folder = config.airport_dir(a.icao) / a.source
     apt = aptdat.load(folder / f"{a.icao}.dat")
@@ -288,6 +298,14 @@ def main(argv=None):
     sp("rules", lambda a: print(rules.describe()), "list moderator rules checked by 'check' + manual checklist")
     s = sp("fetch", cmd_fetch, "download recommended Gateway scenery into airports/<ICAO>")
     s.add_argument("--scenery", type=int)
+    s.add_argument("--force", action="store_true")
+    s = sp("new", cmd_new, "seed a NEW airport (not on the Gateway yet) from CIFP/OurAirports/coordinates")
+    s.add_argument("--lat", type=float)
+    s.add_argument("--lon", type=float)
+    s.add_argument("--name")
+    s.add_argument("--city")
+    s.add_argument("--elev-ft", type=float)
+    s.add_argument("--no-ourairports", action="store_true", help="do not download OurAirports data")
     s.add_argument("--force", action="store_true")
     s = sp("info", cmd_info, "summary of original/ or work/")
     s.add_argument("--source", default="work", choices=["work", "original"])

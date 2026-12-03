@@ -226,12 +226,21 @@ def write(icao: str, wed_status: str = "not run") -> tuple[Path, Path]:
     m = json.loads(meta.read_text(encoding="utf-8"))
     notes_p = base / "notes.md"
     notes = notes_p.read_text(encoding="utf-8").strip() if notes_p.exists() else ""
-    lines = [f"# {icao} {m['airport'].get('airportName', '')} — Gateway update",
-             "",
-             f"Based on Gateway scenery #{m['parent_scenery_id']} by {m['scenery'].get('userName')} "
-             f"({(m['scenery'].get('dateUploaded') or '')[:10]}, {m['scenery'].get('type')}).",
-             "Layout updated from satellite imagery (ESRI World Imagery) using Laminar Research "
-             "library assets only.",
+    if m.get("new_airport"):
+        src = m.get("sources", {})
+        used = [s for s, ok in (("X-Plane CIFP", src.get("cifp")), ("OurAirports", src.get("ourairports")))
+                if ok]
+        origin = [f"New airport (no previous Gateway scenery). Seed data: {', '.join(used) or 'manual'}.",
+                  "Layout drawn from satellite imagery (ESRI World Imagery) using Laminar Research "
+                  "library assets only."]
+        title = "new Gateway airport"
+    else:
+        origin = [f"Based on Gateway scenery #{m['parent_scenery_id']} by {m['scenery'].get('userName')} "
+                  f"({(m['scenery'].get('dateUploaded') or '')[:10]}, {m['scenery'].get('type')}).",
+                  "Layout updated from satellite imagery (ESRI World Imagery) using Laminar Research "
+                  "library assets only."]
+        title = "Gateway update"
+    lines = [f"# {icao} {m['airport'].get('airportName', '')} — {title}", ""] + origin + [
              f"WED validation (Gateway target): {wed_status}.", ""]
     if notes:
         lines += ["## Summary", "", notes, ""]

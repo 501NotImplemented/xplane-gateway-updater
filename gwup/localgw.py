@@ -41,6 +41,21 @@ def _zip_blob(icao: str) -> tuple[str, bool]:
     return base64.b64encode(buf.getvalue()).decode(), has_dsf
 
 
+def _airport_record(icao: str, meta: dict) -> dict:
+    """Gateway airport record; synthesised for an airport that is not on the Gateway yet."""
+    if not meta.get("new_airport"):
+        return gateway.airport(icao)
+    from . import newapt
+    apt = newapt.gateway_listing(icao)
+    if apt is None:
+        m = meta["airport"]
+        apt = {"icao": icao, "airportName": m.get("airportName", icao), "latitude": m.get("latitude"),
+               "longitude": m.get("longitude"), "elevation": m.get("elevation"), "acceptedSceneryCount": 0,
+               "approvedSceneryCount": 0, "recommendedSceneryId": None, "status": "Awaiting Scenery",
+               "checkedOutBy": None, "checkOutEndDate": None, "scenery": []}
+    return apt
+
+
 class _State:
     icao = ""
     sid = 0
@@ -74,7 +89,7 @@ def _handler_factory(state: _State):
             rel = path.split("/apiv1/", 1)[-1].strip("/")
             icao = state.icao
             if rel == f"airport/{icao}":
-                apt = gateway.airport(icao)
+                apt = _airport_record(icao, state.meta)
                 sc = state.meta["scenery"]
                 now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
                 # WED hides versions with neither dateAccepted nor dateApproved (FillVersionsFromJSON).
@@ -98,6 +113,16 @@ def _handler_factory(state: _State):
                 r = sess.get(f"{config.GATEWAY_API}/airports", timeout=180)
                 data = r.json()
                 rows = [a for a in data.get("airports", []) if a.get("AirportCode") == icao]
+                if not rows:  # brand-new airport, not listed on the Gateway yet
+                    m = state.meta["airport"]
+                    rows = [{"AirportCode": icao, "AirportName": m.get("airportName", icao),
+                             "Latitude": m.get("latitude"), "Longitude": m.get("longitude"),
+                             "Elevation": m.get("elevation"), "AcceptedSceneryCount": 1,
+                             "ApprovedSceneryCount": 1, "ExcludeSubmissions": 0,
+                             "Status": "Scenery Submitted", "SceneryType": 1, "SubmissionCount": 1,
+                             "checkedOutBy": None, "checkOutEndDate": None, "attributes": None,
+                             "metadata": None, "Deprecated": None, "DeprecatedInFavorOf": None,
+                             "AirportClass": None}]
                 for a in rows:
                     a["RecommendedSceneryId"] = state.sid
                     a["checkedOutBy"] = None

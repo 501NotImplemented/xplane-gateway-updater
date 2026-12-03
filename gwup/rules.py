@@ -112,6 +112,21 @@ def _polys_overlap(p, q) -> bool:
 
 # --- automatic rules ------------------------------------------------------------------
 
+def r_seed_boundary(ctx):
+    """New airports start with a placeholder rectangle; it must be traced on imagery."""
+    meta = ctx.meta or {}
+    seed = meta.get("seed_boundary")
+    if not meta.get("new_airport") or not seed:
+        return []
+    seed_pts = [tuple(float(x) for x in l.split()[1:3]) for l in seed.splitlines() if l[:3] in ("111", "113")]
+    for c in ctx.apt.boundaries:
+        if c.rings and len(c.rings[0]) == len(seed_pts) and all(
+                aptdat.dist_m(a, b) < 1 for a, b in zip(c.rings[0], seed_pts)):
+            return ["the airport boundary is still the seed rectangle - trace it along the airport "
+                    "perimeter on ESRI imagery"]
+    return []
+
+
 def r_multiple_boundaries(ctx):
     n = len(ctx.apt.boundaries)
     return [f"airport has {n} boundaries (130); keep exactly one"] if n > 1 else []
@@ -560,6 +575,8 @@ RULES: list[Rule] = [
          "fetch the current recommended version and re-apply the changes", r_derive_recommended),
     Rule("multiple-boundaries", "error", "Airport has multiple boundaries", "keep exactly one 130 boundary",
          r_multiple_boundaries),
+    Rule("seed-boundary", "error", "Airport boundary does not trace the airport (new airport placeholder)",
+         "replace the seed rectangle with the real perimeter traced on ESRI imagery", r_seed_boundary),
     Rule("ramp-not-serviced", "warning", "Ramp start is not serviced by a nearby taxi route",
          "extend the ATC network so every ramp start has a route close by (WED: Taxi Routes mode)",
          r_ramp_not_serviced),
