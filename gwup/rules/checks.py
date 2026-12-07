@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fnmatch
 import math
+from functools import lru_cache
 
 from .. import aptdat
 from .geometry import (SIZE, _inside, _outside, _polys_overlap, _principal_angle, _ramp_box,
@@ -687,3 +688,54 @@ def default_scenery(ctx, opt):
     more = f" (+{len(found) - 5} more)" if len(found) > 5 else ""
     return [f"{_DEFAULT_WHAT.get(what, what)}: {where}{more} - add a '{opt.get('exclusion', 'Forests')}' "
             f"exclusion zone there (or check the boundary)"]
+
+
+@lru_cache(maxsize=1)
+def _fac_files() -> dict:
+    """Virtual .fac path -> its real file (first library.txt entry)."""
+    from .. import config, library
+    out = {}
+    for lib in sorted(config.DEFAULT_SCENERY.glob("*/library.txt")):
+        for raw in lib.read_text(encoding="utf-8", errors="replace").splitlines():
+            t = raw.split()
+            if t and t[0] in library.EXPORT_KEYS and len(t) >= 3 and t[-1].lower().endswith(".fac"):
+                vp = library._virtual_path(t)
+                if vp:
+                    out.setdefault(vp, lib.parent / t[-1])
+    return out
+
+
+@lru_cache(maxsize=256)
+def _fac_ring(asset: str):
+    p = _fac_files().get(asset)
+    try:
+        for line in open(p, encoding="latin-1"):
+            t = line.split()
+            if t and t[0] == "RING":
+                return int(t[1])
+    except (OSError, TypeError, ValueError, IndexError):
+        pass
+    return None
+
+
+@check("line_facade_outline", "Line (RING 0) facades drawn as a closed building outline")
+def line_facade_outline(ctx, opt):
+    """Arched/quonset hangars and garage rows are RING 0 facades: the points are a line (an
+    arched hangar's ridge, a garage row's front), not the footprint. Drawn round a building they
+    become a U of walls with the arch extruded along every side."""
+    bad = []
+    for i, f in enumerate(ctx.dsf.polygons):
+        if f.kind != "fac" or not f.rings or not any(k in f.asset for k in ("/hangars/", "/buildings/")):
+            continue                     # fences and walls may run round a whole site
+        if _fac_ring(f.asset) != 0:
+            continue
+        pts = [ctx.fr.xy(p) for p in f.rings[0]]
+        single = any(k in f.asset for k in ("/arched/", "/quonset/"))
+        turn = 0.0
+        for a, b, c in zip(pts, pts[1:], pts[2:]):
+            h1, h2 = math.atan2(b[1] - a[1], b[0] - a[0]), math.atan2(c[1] - b[1], c[0] - b[0])
+            turn += abs((math.degrees(h2 - h1) + 180) % 360 - 180)
+        if (single and len(pts) > 2) or turn >= 170:   # a U or a full ring: an outline, not a row
+            bad.append(f"{f.asset.rsplit('/', 2)[-2]}/{f.asset.rsplit('/', 1)[-1]} ({len(pts)} points)")
+    return [f"{len(bad)} line facade(s) drawn round a footprint: {', '.join(bad[:8])} - draw an arched/"
+            "quonset hangar as its 2-point centreline, or use a closed (RING 1) facade"] if bad else []
