@@ -1,7 +1,8 @@
 """Semantic diff between the downloaded Gateway version and the updated work copy.
 
 Produces CHANGELOG.md (full, for review) and artist_comments.txt (short, pasted into
-WED's Gateway upload dialog). A human-written summary in notes.md is put on top of both.
+WED's Gateway upload dialog). notes.md: its first line is the one-line upload comment
+(a short feature list); the whole file is the summary on top of CHANGELOG.md.
 """
 from __future__ import annotations
 
@@ -258,15 +259,13 @@ def write(icao: str, wed_status: str = "not run") -> tuple[Path, Path]:
     cl = base / "CHANGELOG.md"
     cl.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
 
-    # Short artist comments for the upload dialog.
-    ac = []
-    ac += [l.lstrip("-*# ").strip() for l in notes.splitlines() if l.strip()]
-    for k in ORDER:
-        if k in sec:
-            ac.append(f"{k}: " + "; ".join(sec[k][:3]) + (" …" if len(sec[k]) > 3 else ""))
-    ac.append("Traced to ESRI imagery; Laminar library assets only.")
+    # Artist comments for the upload dialog: ONE short line listing the features - the first
+    # line of notes.md. The full story stays in CHANGELOG.md / REVIEW.md, not in the upload field.
+    first = next((l.lstrip("-*# ").strip() for l in notes.splitlines() if l.strip()), "")
+    if not first:
+        first = "; ".join(f"{k}: {sec[k][0]}" for k in ORDER if k in sec)
     acp = base / "artist_comments.txt"
-    text = "\n".join(ac) + "\n"
+    text = first + "\n"
     for u, s in (("→", "->"), ("×", "x"), ("−", "-"), ("…", "..."), ("—", "-"), ("–", "-")):
         text = text.replace(u, s)   # plain ASCII for the Gateway upload dialog
     acp.write_text(text, encoding="utf-8")
