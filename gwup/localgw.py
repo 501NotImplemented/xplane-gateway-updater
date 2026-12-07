@@ -106,6 +106,10 @@ def _handler_factory(state: _State):
             if rel == f"scenery/{state.sid}":
                 blob, _ = _zip_blob(icao)
                 sc = dict(state.meta["scenery"])
+                # WED names the imported files after scenery["icao"]; a new airport's meta has no
+                # icao/aptName, so fill them in as the real Gateway does.
+                sc.setdefault("icao", icao)
+                sc.setdefault("aptName", state.meta.get("airport", {}).get("airportName", icao))
                 sc.update({"sceneryId": state.sid, "parentId": state.meta["parent_scenery_id"],
                            "masterZipBlob": blob, "userName": "gwup-local"})
                 return self._send({"scenery": sc})

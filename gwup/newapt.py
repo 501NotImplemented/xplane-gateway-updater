@@ -109,8 +109,10 @@ def cifp_runways(ident: str) -> dict[str, dict]:
 
 
 def gateway_listing(ident: str) -> dict | None:
+    # gateway.airport() turns a 404 into SystemExit (fine for fetch); here a 404 just means
+    # "awaiting scenery" or an unknown ID, so call the API directly.
     try:
-        return gateway.airport(ident)
+        return gateway._get(f"airport/{ident.upper()}")["airport"]
     except requests.HTTPError as e:
         if e.response is not None and e.response.status_code == 404:
             return None
