@@ -739,3 +739,62 @@ def line_facade_outline(ctx, opt):
             bad.append(f"{f.asset.rsplit('/', 2)[-2]}/{f.asset.rsplit('/', 1)[-1]} ({len(pts)} points)")
     return [f"{len(bad)} line facade(s) drawn round a footprint: {', '.join(bad[:8])} - draw an arched/"
             "quonset hangar as its 2-point centreline, or use a closed (RING 1) facade"] if bad else []
+
+
+@check("apt_winding", "Pavement or boundary rings wound the wrong way (WED: 'is wound clock wise')")
+def apt_winding(ctx, opt):
+    """WED wants every outer ring of a taxiway, boundary or other apt.dat polygon counter-clockwise
+    and every hole clockwise; a script that orients rings in image pixels (y down) gets it backwards."""
+    bad = []
+    for c in ctx.apt.chains:
+        if c.kind not in ("pavement", "boundary") or not c.rings:
+            continue
+        for k, r in enumerate(c.rings):
+            if len(r) < 3:
+                continue
+            pts = [ctx.fr.xy(p) for p in r]
+            a = sum(pts[i - 1][0] * pts[i][1] - pts[i][0] * pts[i - 1][1] for i in range(len(pts)))
+            if (a < 0) == (k == 0):
+                name = " ".join(c.header[4:] if c.kind == "pavement" else c.header[1:]) or c.kind
+                bad.append(f"{c.kind} '{name}' {'outer ring' if k == 0 else 'hole'} wound "
+                           f"{'clockwise' if k == 0 else 'counter-clockwise'}")
+    return [f"{len(bad)} ring(s) wound the wrong way: {'; '.join(bad[:8])} - reverse them "
+            "(outer rings counter-clockwise, holes clockwise)"] if bad else []
+
+
+@check("jagged_outlines", "Pavement or draped polygons with spikes or zigzags",
+       spike_deg="corner sharper than this is a spike (default 30)",
+       zig_m="a turn back within this distance counts as a zigzag step (default 5)")
+def jagged_outlines(ctx, opt):
+    """Outlines traced from a pixel mask zigzag (left-right-left over a few metres) and grow
+    spikes. Moderators want clean shapes: straight edges, few nodes, fillets instead of steps.
+    A single pointed fillet tip is fine; flagged are >=2 spikes or >=3 zigzag steps per polygon."""
+    spike_deg, zig_m = float(opt.get("spike_deg", 30)), float(opt.get("zig_m", 5))
+
+    def ring_stats(pts):
+        n = len(pts)
+        if n < 4:
+            return 0, 0
+        turn, edge = [], []
+        for i in range(n):
+            a, b, c = pts[i - 1], pts[i], pts[(i + 1) % n]
+            h1, h2 = math.atan2(b[1] - a[1], b[0] - a[0]), math.atan2(c[1] - b[1], c[0] - b[0])
+            turn.append((math.degrees(h2 - h1) + 180) % 360 - 180)
+            edge.append(math.dist(b, c))
+        spikes = sum(abs(t) > 180 - spike_deg for t in turn)
+        zig = sum(1 for i in range(n) if edge[i] < zig_m and abs(turn[i]) > 20
+                  and abs(turn[(i + 1) % n]) > 20 and turn[i] * turn[(i + 1) % n] < 0)
+        return spikes, zig
+    out = []
+    items = [(f"pavement '{' '.join(c.header[4:])}'", c.rings) for c in ctx.apt.pavements if c.rings]
+    items += [(f"{f.asset.rsplit('/', 2)[-2]}/{f.asset.rsplit('/', 1)[-1]}", f.rings)
+              for f in ctx.dsf.polygons if f.kind == "pol" and f.rings]
+    for name, rings in items:
+        s = z = 0
+        for r in rings:
+            a, b = ring_stats([ctx.fr.xy(p) for p in r])
+            s, z = s + a, z + b
+        if s >= 2 or z >= 3:
+            out.append(f"{name}: {s} spike(s), {z} zigzag step(s)")
+    return [f"{len(out)} jagged outline(s): {'; '.join(out[:6])} - redraw with straight edges and "
+            "few nodes (no mask-traced zigzags)"] if out else []
