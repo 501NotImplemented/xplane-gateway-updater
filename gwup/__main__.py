@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 
 from . import aptdat, changelog, check, config, dsftxt, gateway, imagery, library, rules, state, wed
 
@@ -263,8 +264,6 @@ def cmd_upload_prep(a):
     lines = (config.airport_dir(icao) / "artist_comments.txt").read_text(encoding="utf-8").splitlines()
     # WED's upload comment field is single-line: multi-line clipboard text does not paste
     ac = " ".join(l.strip() + ("" if l.strip()[-1:] in ".!?" else ".") for l in lines if l.strip())
-    wed.copy_to_clipboard(ac)
-    print("Artist comments copied to clipboard:\n" + ac)
     if not a.no_launch:
         if wed.is_running():
             cmds = wed.running_cmdlines()
@@ -283,6 +282,10 @@ def cmd_upload_prep(a):
         else:
             wed.launch(icao)
             print("WED started against the real Gateway.")
+            # copied before the launch, the comment was gone when the user pasted it (UKKK, 2026-12-09)
+            time.sleep(5)
+    wed.copy_to_clipboard(ac)
+    print("Artist comments copied to clipboard (Ctrl+V into WED's comment field):\n" + ac)
     print("In WED: select the airport, File > Upload to Gateway (target 'Airport Scenery Gateway'),"
           " paste comments, log in, Upload. Then run: gwup uploaded", icao, "<sceneryId>")
 

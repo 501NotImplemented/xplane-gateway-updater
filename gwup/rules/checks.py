@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fnmatch
 import math
+import re
 from functools import lru_cache
 
 from .. import aptdat
@@ -389,7 +390,9 @@ def double_nodes(ctx, opt):
 
 @check("crossing_edges", "Taxi routes crossing without a shared node")
 def crossing_edges(ctx, opt):
-    segs = _taxi_segments(ctx)
+    # taxi routes and ground (service-road) routes both count: WED refuses a crossing of any two
+    # ATC routing lines without a node ("crossing ATC routing lines ... Split the lines")
+    segs = _taxi_segments(ctx) + _taxi_segments(ctx, ground=True)
     n = 0
     for i, (e1, a, b) in enumerate(segs):
         for e2, c, d in segs[i + 1:]:
@@ -397,7 +400,8 @@ def crossing_edges(ctx, opt):
                 continue
             if _segs_cross(a, b, c, d):
                 n += 1
-    return [f"{n} pair(s) of taxi routes cross without a shared node"] if n else []
+    return [f"{n} pair(s) of taxi/service-road routes cross without a shared node (WED error): split both "
+            "at the crossing and join them in one node"] if n else []
 
 
 @check("signs_lights_on_runway", "Taxi signs, light fixtures or ramp starts on a runway")
@@ -418,6 +422,15 @@ def signs_lights_on_runway(ctx, opt):
         if ramps:
             out.append(f"ramp start(s) on runway {name}: {[s['name'] for s in ramps]}")
     return out
+
+
+@check("ramp_record", "Ramp start records WED cannot read (1301 without size and operation type)")
+def ramp_record(ctx, opt):
+    """WED's apt.dat import stops at a 1301 line without both fields ('bad ramp start record')
+    and imports nothing; a helicopter or misc start still needs 'none' as its operation type."""
+    bad = [s["name"] for s in ctx.apt.startups if s.get("meta") is not None and len(s["meta"].split()) < 2]
+    return [f"1301 line(s) without size and operation type: {', '.join(bad[:10])} - write e.g. "
+            "'1301 A none' (WED import fails on them)"] if bad else []
 
 
 @check("ramp_ops_type", "Operation type or airlines on misc/hangar/helipad ramp starts")
@@ -480,7 +493,14 @@ def hot_zone_far(ctx, opt):
 def ramp_incursion_objects(ctx, opt):
     flat = ("/ground/", "/lights/", "/markings/", "/decals/", "/terrain_FX/")
     objs = [(o, ctx.fr.xy(o.pos)) for o in ctx.dsf.objects if not any(k in o.asset for k in flat)]
-    facs = [[ctx.fr.xy(p) for p in f.rings[0]] for f in ctx.dsf.polygons if f.kind == "fac" and f.rings]
+    facs, lines = [], []          # closed buildings vs open line facades (fences, walls, jetways)
+    for f in ctx.dsf.polygons:
+        if f.kind == "fac" and f.rings:
+            ring = [ctx.fr.xy(p) for p in f.rings[0]]
+            if re.search(r"fenc|wall|jetway", f.asset, re.I):
+                lines.append((ring, "jetway" in f.asset.lower()))
+            else:
+                facs.append(ring)
     bad = []
     for s in ctx.apt.startups:
         if s["type"] == "legacy":
@@ -489,6 +509,11 @@ def ramp_incursion_objects(ctx, opt):
         hit = [o.asset.rsplit("/", 1)[-1] for o, xy in objs if _inside(xy, box)]
         if not hit and any(any(_inside(p, box) for p in f) or any(_inside(c, f) for c in box) for f in facs):
             hit = ["facade"]
+        # an open fence is a line, not an area: only its segments can cut the stand. A jetway
+        # at a gate start is meant to reach the aircraft
+        if not hit and any(any(_seg_hits_poly(a, b, box) for a, b in zip(r, r[1:]))
+                           for r, jw in lines if not (jw and s["type"] == "gate")):
+            hit = ["fence/wall"]
         if hit:
             bad.append(f"{s['name']} ({hit[0]})")
     return [f"{len(bad)} ramp start(s) intrude on objects/facades: {', '.join(bad[:8])}"] if bad else []
