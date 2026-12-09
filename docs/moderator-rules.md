@@ -57,15 +57,22 @@ global scenery, not Global Forests, simHeaven or orthophotos. The `default_scene
 `default-autogen-on-pavement`, `default-roads-on-pavement`) reads the default tile(s) straight
 from `Global Scenery/X-Plane 12 Global Scenery/Earth nav data`, streamed through DSFTool (nothing
 is stored on disk; a few seconds per check), so installed add-ons play no part. It rasterises the
-airport at 2 m (boundary; pavement, runways, closed facades, objects), removes the areas
-covered by the submission's exclusion zones (`sim/exclude_for`, `_obj`, `_net`) and reports
-where default trees, houses or roads would still appear, with coordinates.
+airport at 2 m (boundary; pavement, runways, closed facades, objects), applies the
+submission's exclusion zones and reports where default trees, houses or roads would still
+appear, with coordinates (`default-autogen-inside-boundary` too).
 
 Laminar cut its tiles along the airport boundaries known when the global scenery was built,
-so findings appear where the boundary, pavement or buildings are newer than that cut.
-Assumptions to keep in mind: inside the boundary X-Plane 12 suppresses autogen buildings by
-itself (so only autogen outside it is reported), while default forests are removed only by
-'Forests' exclusion zones. Slivers within 6 m of the boundary line are ignored.
+so findings appear where the boundary, pavement or buildings are newer than that cut. The
+boundary itself removes nothing at runtime. How zones act:
+
+- 'Objects' / 'Facades' (`_obj`, `_fac`) zones remove a whole autogen (`.ags`/`.agb`) or
+  facade polygon when one of its vertices is inside the zone, and nothing otherwise. A zone
+  over the middle of a large autogen block does nothing; one reaching a single vertex wipes
+  the block, however far it extends. Checked in a vanilla X-Plane 12 at XUK0057 (2026-12-09).
+- 'Forests' (`sim/exclude_for`) and 'Roads' (`_net`) zones are modelled as cutting by area
+  (not tested in the sim yet).
+
+Slivers within 6 m of the boundary line are ignored.
 
 ## How the checks work
 

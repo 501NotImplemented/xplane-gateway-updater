@@ -100,4 +100,8 @@ def is_still_recommended(icao: str) -> tuple[bool, int | None]:
         if meta.get("new_airport") and e.response is not None and e.response.status_code == 404:
             return True, None   # still not on the Gateway
         raise
-    return now == meta["parent_scenery_id"], now
+    # compare with the recommended version seen at download, not the parent: an airport
+    # whose versions were all declined has no recommended one, and the parent is a declined
+    # version (XUK0057). Older gateway.json files lack the key; there parent == recommended.
+    then = meta.get("recommended_scenery_id", meta["parent_scenery_id"])
+    return now == then, now

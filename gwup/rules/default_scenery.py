@@ -91,7 +91,8 @@ def read_default(s, w, n, e) -> dict:
                 a = cur["asset"]
                 kind = ("forests" if a.endswith(".for") else "autogen" if a.endswith((".ags", ".agb", ".agp"))
                         else "facades" if a.endswith(".fac") else None)
-                if kind and cur["rings"] and cur["rings"][0] and inb(cur["rings"][0]):
+                allpts = [p for r in cur["rings"] for p in r]
+                if kind and allpts and inb(allpts):
                     res[kind].append(cur)
                 cur = None
             elif k == "SHAPE_" and seg is not None:
@@ -125,6 +126,20 @@ class _Canvas:
         if len(ring) >= 3:
             ImageDraw.Draw(m).polygon([self.px(p) for p in ring], fill=v)
 
+    def fill(self, m, rings):
+        """Even-odd fill of all windings into mask m (OR). Default-tile .ags/.agb polygons are not
+        'first ring = outer, rest = holes': one polygon holds many separate blocks (CCW) with
+        holes (CW) in any order, e.g. a 2 km industrial block whose first ring is a 15 m hole."""
+        acc = None
+        for r in rings:
+            if len(r) < 3:
+                continue
+            one = self.mask()
+            self.poly(one, r)
+            acc = one if acc is None else ImageChops.logical_xor(acc, one)
+        if acc is not None:
+            m.paste(acc, mask=acc)
+
     def line(self, m, pts, width_m):
         ImageDraw.Draw(m).line([self.px(p) for p in pts], fill=1, width=max(1, round(width_m / RES)))
 
@@ -136,6 +151,13 @@ class _Canvas:
 
 def _and(a, b):
     return ImageChops.logical_and(a, b)
+
+
+def _count(m) -> int:
+    """Set pixels of a mode-'1' mask. Pillow 12 stores fill=1 as value 1, not 255, so
+    histogram()[255] counts nothing (every Forests/Roads zone looked useless in v0.2.0)."""
+    h = m.histogram()
+    return sum(h[1:])
 
 
 def _not(a):
@@ -217,14 +239,16 @@ def analyse(apt, dsf, edge_m: float = 6.0) -> dict:
     def shown(kind_polys, excl_kind):
         m = cv.mask()
         for p in kind_polys:
-            cv.poly(m, p["rings"][0])
-            for h in p["rings"][1:]:
-                cv.poly(m, h, 0)
+            cv.fill(m, p["rings"])
         ex = excl.get(excl_kind)
         return _and(m, _not(ex)) if ex else m
 
     forest = shown(default["forests"], "for")
-    autogen = shown(default["autogen"], "obj")
+    obj_boxes = [b for k, b in dsf.exclusion_boxes() if k in ("obj", "fac")]
+    autogen = cv.mask()
+    for p in default["autogen"]:
+        if not vertex_excluded(p, obj_boxes):
+            cv.fill(autogen, p["rings"])
     roads = cv.mask()
     for sg in default["roads"]:
         cv.line(roads, sg, 8)
@@ -235,8 +259,42 @@ def analyse(apt, dsf, edge_m: float = 6.0) -> dict:
     # report the default forest just outside it (real trees there are none of our business)
     return {"canvas": cv, "tiles": default["tiles"], "inside": inside, "built": built,
             "forest_on_built": _and(_and(forest, built), inside), "forest_inside": _and(forest, core),
+            # the boundary does not exclude anything at runtime (Laminar only cut tiles along the
+            # boundaries known at build time), so autogen inside it is shown - XUK0057 was
+            # declined three times for it
             "autogen_on_built": _and(_and(autogen, built), _not(inside)),
+            "autogen_inside": _and(autogen, core),
             "roads_on_built": _and(roads, built)}
+
+
+def vertex_excluded(poly: dict, boxes) -> bool:
+    """True when an Objects/Facades exclusion removes this default autogen/facade polygon.
+
+    X-Plane 12 drops a whole .ags/.agb/.fac polygon when at least ONE of its vertices lies in
+    an obj/fac zone, and keeps all of it otherwise - however much of it the zone covers.
+    Verified in a vanilla sim at XUK0057 (2026-12-09): 12 zones covering the pad left the
+    plant's ind_low_broken_3.ags warehouse standing on it; one zone reaching a single vertex
+    99 m away removed the whole polygon (about 1 km2)."""
+    for ring in poly["rings"]:
+        for la, lo in ring:
+            for w, s, e, n in boxes:
+                if s <= la <= n and w <= lo <= e:
+                    return True
+    return False
+
+
+def _area_m2(rings) -> float:
+    """Even-odd area of a multi-ring polygon (outer CCW positive, holes CW negative)."""
+    tot = 0.0
+    for r in rings:
+        if len(r) < 3:
+            continue
+        k = math.cos(math.radians(r[0][0])) * 111320.0
+        a = 0.0
+        for (la1, lo1), (la2, lo2) in zip(r, r[1:] + r[:1]):
+            a += lo1 * k * la2 * 111320.0 - lo2 * k * la1 * 111320.0
+        tot += a / 2
+    return abs(tot)
 
 
 # exclusion type -> what of the default tile it removes ('lin', 'pol', 'str', 'bch' are not judged)
@@ -248,9 +306,11 @@ def exclusion_use(dsf, min_m2: float = 20.0) -> list[dict]:
     """For every exclusion zone: how much default forest/autogen/facade/road it removes.
 
     [{"kind": "for", "box": (w, s, e, n), "m2": removed area, "useless": bool}] - a zone is
-    useless when the default tile has (almost) nothing of its type inside it. Moderators decline
-    such zones ("Exclusions are not required"): X-Plane's tile was already cut along the
-    airport, so blanket zones over the runway and apron only add clutter."""
+    useless when it removes (almost) nothing. Moderators decline such zones ("Exclusions are
+    not required"): X-Plane's tile was already cut along the airport, so blanket zones over
+    the runway and apron only add clutter. Forests and roads are cut by area; autogen and
+    facades go whole or not at all (vertex_excluded), so an obj/fac zone that covers autogen
+    without reaching one of its vertices removes nothing."""
     boxes = [(k, b) for k, b in dsf.exclusion_boxes() if k in _EXCL_TARGETS]
     if not boxes:
         return []
@@ -260,23 +320,22 @@ def exclusion_use(dsf, min_m2: float = 20.0) -> list[dict]:
     if not default["tiles"]:
         raise RuntimeError("default scenery tile not found under Global Scenery")
     cv = _Canvas(s - 0.0005, w - 0.0007, n + 0.0005, e + 0.0007)
-    masks = {}
-    for what in ("forests", "autogen", "facades"):
-        m = masks[what] = cv.mask()
-        for p in default[what]:
-            cv.poly(m, p["rings"][0])
-            for h in p["rings"][1:]:
-                cv.poly(m, h, 0)
+    masks = {"forests": cv.mask()}
+    for p in default["forests"]:
+        cv.fill(masks["forests"], p["rings"])
     masks["roads"] = cv.mask()
     for sg in default["roads"]:
         cv.line(masks["roads"], sg, 8)
     out = []
     for kind, (bw, bs, be, bn) in boxes:
-        x0, y0 = cv.px((bn, bw))
-        x1, y1 = cv.px((bs, be))
-        crop = (int(x0), int(y0), int(math.ceil(x1)) + 1, int(math.ceil(y1)) + 1)
-        px = sum(masks[t].crop(crop).histogram()[255] for t in _EXCL_TARGETS[kind])
-        m2 = px * RES * RES
+        if kind in ("obj", "fac"):
+            m2 = sum(_area_m2(p["rings"]) for t in ("autogen", "facades") for p in default[t]
+                     if vertex_excluded(p, [(bw, bs, be, bn)]))
+        else:
+            x0, y0 = cv.px((bn, bw))
+            x1, y1 = cv.px((bs, be))
+            crop = (int(x0), int(y0), int(math.ceil(x1)) + 1, int(math.ceil(y1)) + 1)
+            m2 = sum(_count(masks[t].crop(crop)) for t in _EXCL_TARGETS[kind]) * RES * RES
         out.append({"kind": kind, "box": (bw, bs, be, bn), "m2": m2, "useless": m2 < min_m2})
     return out
 
