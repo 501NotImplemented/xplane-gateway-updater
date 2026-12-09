@@ -68,9 +68,11 @@ boundary itself removes nothing at runtime. How zones act:
 - 'Objects' / 'Facades' (`_obj`, `_fac`) zones remove a whole autogen (`.ags`/`.agb`) or
   facade polygon when one of its vertices is inside the zone, and nothing otherwise. A zone
   over the middle of a large autogen block does nothing; one reaching a single vertex wipes
-  the block, however far it extends. Checked in a vanilla X-Plane 12 at XUK0057 (2026-12-09).
-- 'Forests' (`sim/exclude_for`) and 'Roads' (`_net`) zones are modelled as cutting by area
-  (not tested in the sim yet).
+  the block, however far it extends. Laminar documents this for X-Plane 12 in the DSF spec
+  ("DSF usage in X-Plane": a containment test, and one corner of an AGS removes the entire
+  AGS); it was also checked in a vanilla X-Plane 12 at XUK0057 (2026-12-09).
+- 'Forests' (`sim/exclude_for`) zones cut tree by tree (DSF spec, since X-Plane 9); 'Roads'
+  (`_net`) zones are modelled as cutting by area (not tested in the sim yet).
 
 Slivers within 6 m of the boundary line are ignored.
 
