@@ -28,7 +28,7 @@ evaluated", "Artist has submitted a newer version", checkout locks, test/WIP upl
 | 15 | `lib/g10/terrain10` and other old/deprecated assets | 55 | `terrain10`, library check |
 | 16 | Not derived from the recommended submission | 39 | `derive-recommended` |
 | 17 | Taxiway texture heading not set | 33 | `texture-heading` |
-| 18 | Unnecessary exclusion zones | 31 | `exclusions-excess` |
+| 18 | Unnecessary exclusion zones | 31 | `exclusions-unneeded` (each zone vs. the default tile), `exclusions-excess` (count) |
 | 19 | 3D assets / layout do not match ESRI imagery | 27 | manual `assets-match-imagery`; `objects-overlap` (aircraft/vehicles clipping each other) |
 | 20 | Runway shoulders made from polygons | 26 | `runway-shoulder-polys` |
 | 21 | More than 3 airlines per ramp start | 24 | `ramp-airlines` |

@@ -301,6 +301,24 @@ def exclusions_excess(ctx, opt):
     return []
 
 
+@check("exclusions_unneeded", "Exclusion zones that remove nothing from X-Plane's default scenery",
+       min_m2="a zone removing less default forest/autogen/road than this is unneeded (default 20)")
+def exclusions_unneeded(ctx, opt):
+    """Reads the default tile (as the moderator sees it, no add-ons) and reports every
+    exclusion zone under which it has nothing of the zone's type."""
+    from . import default_scenery as ds
+    use = ds.exclusion_use(ctx.dsf, float(opt.get("min_m2", 20)))
+    bad = [u for u in use if u["useless"]]
+    if not bad:
+        return []
+    kinds = sorted({u["kind"] for u in bad})
+    where = "; ".join(f"{u['kind']} {u['box'][1]:.5f},{u['box'][0]:.5f}..{u['box'][3]:.5f},{u['box'][2]:.5f}"
+                      for u in bad[:4])
+    more = f" (+{len(bad) - 4} more)" if len(bad) > 4 else ""
+    return [f"{len(bad)} of {len(use)} exclusion zones ({', '.join(kinds)}) remove nothing from the "
+            f"default scenery: {where}{more} - delete them (moderator: 'Exclusions are not required')"]
+
+
 @check("runway_shoulder_polys", "Pavement strips used as hand-made runway shoulders")
 def runway_shoulder_polys(ctx, opt):
     """Long thin pavement strips hugging a runway edge are usually hand-made shoulders."""
@@ -686,8 +704,9 @@ def default_scenery(ctx, opt):
         return []
     where = ", ".join(f"{a:.0f} m2 at {la:.5f},{lo:.5f}" for a, la, lo in found[:5])
     more = f" (+{len(found) - 5} more)" if len(found) > 5 else ""
-    return [f"{_DEFAULT_WHAT.get(what, what)}: {where}{more} - add a '{opt.get('exclusion', 'Forests')}' "
-            f"exclusion zone there (or check the boundary)"]
+    return [f"{_DEFAULT_WHAT.get(what, what)}: {where}{more} - if imagery shows open ground there, add one "
+            f"'{opt.get('exclusion', 'Forests')}' exclusion zone covering just that spot (or check the boundary); "
+            f"no zones anywhere else"]
 
 
 @lru_cache(maxsize=1)

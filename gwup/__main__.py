@@ -278,6 +278,16 @@ def cmd_upload_prep(a):
 def cmd_uploaded(a):
     state.mark(a.icao, "uploaded", scenery_id=a.scenery_id, content_hash=state.content_hash(a.icao))
     print("recorded")
+    # The work is on the Gateway now: drop Custom Scenery/GWUP_<ICAO> so the airport is not listed
+    # twice next to the user's own pack (the package stays in airports/<ICAO>/package as archive;
+    # wed-import / wed-open recreate the junction when needed).
+    link = wed.link_path(a.icao)
+    if link.exists():
+        if wed.is_running():
+            print(f"WED is running: close it, then remove the junction {link} (rmdir, junction only)")
+        else:
+            wed.remove_link(a.icao)
+            print(f"removed junction {link} (package kept in {wed.package_dir(a.icao)})")
 
 
 def cmd_rules(a):

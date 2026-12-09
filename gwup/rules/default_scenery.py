@@ -58,9 +58,13 @@ def tile_lines(dsf: Path):
         p.wait()
 
 def read_default(s, w, n, e) -> dict:
-    """Forest / autogen polygons and road segments of the default scenery inside a bbox."""
-    inb = lambda la, lo: s <= la <= n and w <= lo <= e  # noqa: E731
-    res = {"forests": [], "autogen": [], "roads": [], "tiles": []}
+    """Forest / autogen / facade polygons and road segments of the default scenery that reach
+    into a bbox (by extent, so a large forest wrapping the whole bbox is kept too)."""
+    def inb(pts):
+        las = [p[0] for p in pts]
+        los = [p[1] for p in pts]
+        return min(las) <= n and max(las) >= s and min(los) <= e and max(los) >= w
+    res = {"forests": [], "autogen": [], "facades": [], "roads": [], "tiles": []}
     for dsf in tile_dsfs(s, w, n, e):
         res["tiles"].append(dsf.name)
         defs, cur, ring, seg = [], None, None, None
@@ -85,8 +89,9 @@ def read_default(s, w, n, e) -> dict:
                 ring = None
             elif k == "END_PO" and cur is not None:
                 a = cur["asset"]
-                kind = "forests" if a.endswith(".for") else "autogen" if a.endswith((".ags", ".agb", ".agp")) else None
-                if kind and cur["rings"] and any(inb(*p) for p in cur["rings"][0]):
+                kind = ("forests" if a.endswith(".for") else "autogen" if a.endswith((".ags", ".agb", ".agp"))
+                        else "facades" if a.endswith(".fac") else None)
+                if kind and cur["rings"] and cur["rings"][0] and inb(cur["rings"][0]):
                     res[kind].append(cur)
                 cur = None
             elif k == "SHAPE_" and seg is not None:
@@ -95,7 +100,7 @@ def read_default(s, w, n, e) -> dict:
             elif k == "END_SE" and seg is not None:
                 v = line.split()
                 seg.append((float(v[3]), float(v[2])))
-                if any(inb(*p) for p in seg):
+                if inb(seg):
                     res["roads"].append(seg)
                 seg = None
     return res
@@ -199,6 +204,8 @@ def analyse(apt, dsf, edge_m: float = 6.0) -> dict:
             else:
                 cv.poly(built, p.rings[0])
     for o in dsf.objects:                                         # ~8 m footprint
+        if "/terrain_FX/" in o.asset:     # flat ground decals (lawn tracks...): trees beside them are fine
+            continue
         cx, cy = cv.px((o.lat, o.lon))
         r = 8 / RES
         d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=1)
@@ -224,10 +231,54 @@ def analyse(apt, dsf, edge_m: float = 6.0) -> dict:
     if "net" in excl:
         roads = _and(roads, _not(excl["net"]))
     core = _erode(inside, edge_m)           # ignore slivers along the boundary line itself
+    # forest_on_built: only inside the boundary - objects on the boundary line must not
+    # report the default forest just outside it (real trees there are none of our business)
     return {"canvas": cv, "tiles": default["tiles"], "inside": inside, "built": built,
-            "forest_on_built": _and(forest, built), "forest_inside": _and(forest, core),
+            "forest_on_built": _and(_and(forest, built), inside), "forest_inside": _and(forest, core),
             "autogen_on_built": _and(_and(autogen, built), _not(inside)),
             "roads_on_built": _and(roads, built)}
+
+
+# exclusion type -> what of the default tile it removes ('lin', 'pol', 'str', 'bch' are not judged)
+_EXCL_TARGETS = {"for": ("forests",), "obj": ("autogen", "facades"), "fac": ("autogen", "facades"),
+                 "net": ("roads",)}
+
+
+def exclusion_use(dsf, min_m2: float = 20.0) -> list[dict]:
+    """For every exclusion zone: how much default forest/autogen/facade/road it removes.
+
+    [{"kind": "for", "box": (w, s, e, n), "m2": removed area, "useless": bool}] - a zone is
+    useless when the default tile has (almost) nothing of its type inside it. Moderators decline
+    such zones ("Exclusions are not required"): X-Plane's tile was already cut along the
+    airport, so blanket zones over the runway and apron only add clutter."""
+    boxes = [(k, b) for k, b in dsf.exclusion_boxes() if k in _EXCL_TARGETS]
+    if not boxes:
+        return []
+    s = min(b[1] for _, b in boxes); n = max(b[3] for _, b in boxes)
+    w = min(b[0] for _, b in boxes); e = max(b[2] for _, b in boxes)
+    default = read_default(s, w, n, e)
+    if not default["tiles"]:
+        raise RuntimeError("default scenery tile not found under Global Scenery")
+    cv = _Canvas(s - 0.0005, w - 0.0007, n + 0.0005, e + 0.0007)
+    masks = {}
+    for what in ("forests", "autogen", "facades"):
+        m = masks[what] = cv.mask()
+        for p in default[what]:
+            cv.poly(m, p["rings"][0])
+            for h in p["rings"][1:]:
+                cv.poly(m, h, 0)
+    masks["roads"] = cv.mask()
+    for sg in default["roads"]:
+        cv.line(masks["roads"], sg, 8)
+    out = []
+    for kind, (bw, bs, be, bn) in boxes:
+        x0, y0 = cv.px((bn, bw))
+        x1, y1 = cv.px((bs, be))
+        crop = (int(x0), int(y0), int(math.ceil(x1)) + 1, int(math.ceil(y1)) + 1)
+        px = sum(masks[t].crop(crop).histogram()[255] for t in _EXCL_TARGETS[kind])
+        m2 = px * RES * RES
+        out.append({"kind": kind, "box": (bw, bs, be, bn), "m2": m2, "useless": m2 < min_m2})
+    return out
 
 
 def image(res: dict, path: Path) -> Path:
