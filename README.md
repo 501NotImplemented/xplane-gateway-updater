@@ -38,7 +38,7 @@ auto-detection (X-Plane from the installer's `x-plane_install_12.txt`; WED and D
 ### Tested with
 
 The whole pipeline (fetch, checks, WED import and validation, upload) was used with this
-toolset in December 2026; UKKE was uploaded to the Gateway with it.
+toolset in December 2026; UKKE, UKKM and the XUK0003 resubmission were uploaded to the Gateway with it.
 
 | Tool | Version |
 | --- | --- |

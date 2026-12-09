@@ -267,7 +267,19 @@ def cmd_upload_prep(a):
     print("Artist comments copied to clipboard:\n" + ac)
     if not a.no_launch:
         if wed.is_running():
-            print("WED is running - make sure it was NOT started with the local gateway URL.")
+            cmds = wed.running_cmdlines()
+            if any("gateway_api_url" in c for c in cmds):
+                sys.exit("refused: the running WED talks to gwup's local gateway "
+                         "(--gateway_api_url); close it and run upload-prep again")
+            pkg = f"--package={config.package_name(icao)}"
+            if cmds and not any(pkg in c for c in cmds):
+                print(f"WARNING: the running WED was not opened with {pkg}: "
+                      "make sure the upload goes from that package")
+            elif not cmds:
+                print("WED is running - could not read its command line; make sure it was NOT "
+                      "started with the local gateway URL.")
+            else:
+                print(f"WED is already running on {pkg} against the real Gateway - upload from it.")
         else:
             wed.launch(icao)
             print("WED started against the real Gateway.")

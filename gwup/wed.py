@@ -32,6 +32,18 @@ def is_running() -> bool:
     return "WED.exe" in out
 
 
+def running_cmdlines() -> list[str]:
+    """Command lines of running WED processes (empty if none or unreadable)."""
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name='WED.exe'\" | "
+          "ForEach-Object { $_.CommandLine }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                             capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [l.strip() for l in out.splitlines() if l.strip()]
+
+
 def ensure_package(icao: str, fresh: bool = False) -> Path:
     """airports/<ICAO>/package, exposed to WED as Custom Scenery/GWUP_<ICAO> (junction)."""
     pkg = package_dir(icao)
