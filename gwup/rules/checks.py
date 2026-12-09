@@ -197,8 +197,12 @@ def objects_on_runway(ctx, opt):
        min_m="distance always accepted; larger aircraft get 1.5x their size (default 40)")
 def ramp_not_serviced(ctx, opt):
     segs = [s for s in _taxi_segments(ctx) if s[0]["type"] != "runway"]
-    if not segs or not ctx.apt.startups:
+    if not ctx.apt.startups:
         return []
+    if not segs:
+        # no network at all used to pass silently (XUK006A went to review without taxi routes)
+        return [f"{len(ctx.apt.startups)} ramp start(s) but no ATC taxi-route network: add runway, "
+                "connector (hot from hold-short to the runway) and apron routes"]
     far = []
     for s in ctx.apt.startups:
         size = (s.get("meta") or "C").split()[:1] or ["C"]
