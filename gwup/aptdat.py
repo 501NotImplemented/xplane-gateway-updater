@@ -6,6 +6,7 @@ the text itself (by hand or by other gwup commands), so nothing is lost on round
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -121,6 +122,23 @@ class Airport:
 
 def _f(tok: str) -> float:
     return float(tok)
+
+
+VERSION_RE = re.compile(r"^(1200|1100|1000|850|810)\b")
+
+
+def version_line_problem(text: str) -> str | None:
+    """WED and X-Plane read the format version from line 2 only ('Unsupported version (Line 2)').
+    A '1200' further down (the ATC network header) does not count. None when line 2 is fine."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() not in ("I", "A"):
+        return "line 1 must be 'I' (or 'A')"
+    if len(lines) < 2 or not VERSION_RE.match(lines[1].strip()):
+        got = lines[1].strip()[:40] if len(lines) > 1 else "<missing>"
+        return f"line 2 must be the version line '1200 ...', found {got!r} (WED: 'Unsupported version (Line 2)')"
+    if not lines[1].strip().startswith("1200"):
+        return f"version {lines[1].split()[0]} - the Gateway needs apt.dat 1200"
+    return None
 
 
 def parse(text: str) -> list[Airport]:

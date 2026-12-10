@@ -1,7 +1,7 @@
 """gwup - update a Scenery Gateway airport from satellite imagery (Laminar assets only).
 
 Pipeline (see SKILL.md):  fetch -> imagery/overlay -> edit work/ -> check -> changelog
--> wed-import (WED GUI: import + save) -> wed-validate (WED GUI: validate) -> review
+-> wed-import (WED GUI: import, Mow Grass, save, validate) -> wed-sync / wed-validate -> review
 -> [user approves] approve -> upload-prep (WED GUI: upload, only with user's permission)
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ import json
 import sys
 import time
 
-from . import aptdat, changelog, check, config, dsftxt, gateway, imagery, library, rules, state, wed
+from . import aptdat, changelog, check, config, dsftxt, gateway, imagery, library, rules, state, wed, wedsync
 
 
 def _icao(s: str) -> str:
@@ -150,8 +150,41 @@ def cmd_changelog(a):
 
 
 def cmd_wed_import(a):
-    wed.import_session(a.icao)
+    saved = wed.import_session(a.icao)
+    if not saved:
+        sys.exit("WED closed WITHOUT File > Save: earth.wed.xml was not written, the import is lost.\n"
+                 "Import leftovers were removed from the package; run wed-import again and press "
+                 "File > Save (Ctrl+S) before Validate.")
     state.mark(a.icao, "wed_imported", work_hash=state.work_hash(a.icao))
+    if wed.validation_report(a.icao)["exists"]:
+        print(f"next: gwup wed-sync {a.icao}  (carries Mow Grass into work/ and records the validation)")
+
+
+def cmd_wed_sync(a):
+    """Mow Grass etc. from the validated earth.wed.xml into work/ without another WED round."""
+    icao = a.icao
+    if wed.is_running():
+        sys.exit("close WED first")
+    xml = wed.wed_xml(icao)
+    rpt = wed.package_dir(icao) / "validation_report.txt"
+    if not xml.exists():
+        sys.exit("no earth.wed.xml - import and File > Save in WED first")
+    rep = wed.validation_report(icao)
+    if not rep["exists"] or rpt.stat().st_mtime < xml.stat().st_mtime:
+        sys.exit("validate in WED after the last save first (File > Validate, then close without saving)")
+    if rep["errors"]:
+        sys.exit(f"WED validation has {len(rep['errors'])} error(s) - fix work/ and re-import:\n  "
+                 + "\n  ".join(rep["errors"]))
+    if state.load(icao).get("wed_imported", {}).get("work_hash") != state.work_hash(icao):
+        sys.exit("work/ changed after the last wed-import - the WED project is not the work copy; re-import")
+    txt = config.airport_dir(icao) / "work" / f"{icao}.txt"
+    try:
+        n_obj, n_pol = wedsync.wed_sync(xml, txt)
+    except ValueError as e:
+        sys.exit(f"wed-sync refused: {e}")
+    print(f"carried from WED into work/: {n_obj} terrain_FX object(s), {n_pol} polygon(s)")
+    state.mark(icao, "wed_imported", work_hash=state.work_hash(icao), synced_from_wed=True)
+    cmd_wed_validate(a)
 
 
 def cmd_patch(a):
@@ -418,6 +451,8 @@ def main(argv=None):
     s.add_argument("--source", default="work", choices=["work", "original"])
     sp("changelog", cmd_changelog, "write CHANGELOG.md + artist_comments.txt")
     sp("wed-import", cmd_wed_import, "local gateway + WED; import & save in WED (blocks until WED exits)")
+    sp("wed-sync", cmd_wed_sync, "after WED Import+Mow Grass+Save+Validate: carry Mow Grass into work/ "
+                                  "and record the validation (no second WED round)")
     sp("patch-scenery-id", cmd_patch, "set airport scenery_id in earth.wed.xml to the Gateway parent")
     sp("wed-open", cmd_wed_open, "open the package in WED (real Gateway URL)")
     sp("wed-validate", cmd_wed_validate, "read WED validation_report.txt and record the result")

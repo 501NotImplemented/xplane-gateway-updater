@@ -24,6 +24,8 @@ class DsfPolygon:
     asset: str
     param: str
     rings: list[list[tuple[float, float]]] = field(default_factory=list)  # (lat, lon)
+    depth: int = 2                 # coordinates per point declared in BEGIN_POLYGON (2, 3 or 4)
+    point_coords: list[int] = field(default_factory=list)  # coordinates actually given per point
 
     @property
     def kind(self) -> str:
@@ -105,13 +107,15 @@ def parse(text: str) -> DsfText:
                 d.objects.append(DsfObject(d.object_defs[idx], float(t[2]), float(t[3]), float(t[5]),
                                            float(t[4]), k))
         elif k == "BEGIN_POLYGON":
-            poly = DsfPolygon(d.polygon_defs[int(t[1])], t[2])
+            poly = DsfPolygon(d.polygon_defs[int(t[1])], t[2],
+                              depth=int(t[3]) if len(t) > 3 and t[3].isdigit() else 2)
             d.polygons.append(poly)
         elif k == "BEGIN_WINDING" and poly is not None:
             ring = []
             poly.rings.append(ring)
         elif k == "POLYGON_POINT" and ring is not None:
             ring.append((float(t[2]), float(t[1])))
+            poly.point_coords.append(len(t) - 1)
         elif k == "END_WINDING":
             ring = None
         elif k == "END_POLYGON":

@@ -511,6 +511,49 @@ def hot_zone_missing(ctx, opt):
     return out
 
 
+@check("hot_zone_dead_end", "Hot-zone taxi routes not connected to other routes at both ends (WED)")
+def hot_zone_dead_end(ctx, opt):
+    """WED: 'Taxi routes with HotZone tags must be connected on both ends to other taxi routes'.
+    A hold-short edge that stops at its hold-short node (nothing beyond it) is the usual case."""
+    edges = [e for e in ctx.apt.taxi_edges if e["type"] != "ground"]
+    degree: dict[str, int] = {}
+    for e in edges:
+        for n in (e["a"], e["b"]):
+            degree[n] = degree.get(n, 0) + 1
+    bad = []
+    for e in edges:
+        if not e["zones"]:
+            continue
+        ends = [n for n in (e["a"], e["b"]) if degree.get(n, 0) < 2]
+        if ends:
+            bad.append(f"{e['a']}-{e['b']} (loose end at node {', '.join(ends)})")
+    return [f"hot-zone route(s) {', '.join(bad[:8])}: continue the route past the hold-short node "
+            "to the apron/parking routes (WED error)"] if bad else []
+
+
+@check("object_string_format", "Object strings (.str) WED cannot read from the DSF")
+def object_string_format(ctx, opt):
+    """WED imports a .str only from 4-coordinate points (bezier form, as WED itself writes it) with
+    a whole-metre spacing; with 2-coordinate points it keeps the string but drops every point
+    ('Linear feature Object String needs at least two points')."""
+    bad = []
+    for p in ctx.dsf.polygons:
+        if p.kind != "str":
+            continue
+        why = []
+        if p.depth != 4 or any(c != 4 for c in p.point_coords):
+            why.append(f"{p.depth} coordinates per point")
+        try:
+            if float(p.param) != int(float(p.param)):
+                why.append(f"spacing {p.param}")
+        except ValueError:
+            why.append(f"spacing {p.param!r}")
+        if why:
+            bad.append(f"{p.asset.rsplit('/', 1)[-1]} ({', '.join(why)})")
+    return [f"object string(s) {', '.join(bad[:6])}: write 'BEGIN_POLYGON <idx> <whole metres> 4' and "
+            "'POLYGON_POINT lon lat ctrl_lon ctrl_lat' (ctrl = the point for a straight string)"] if bad else []
+
+
 @check("hot_zone_far", "Runway hot-zone (red) routes far from any runway",
        max_m="largest distance from a runway (default 150)")
 def hot_zone_far(ctx, opt):

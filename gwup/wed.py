@@ -109,18 +109,34 @@ def _restore(cache: Path, backup: Path, names: list[str]) -> None:
     shutil.rmtree(backup, ignore_errors=True)
 
 
-def import_session(icao: str) -> None:
-    """Serve the work copy on a local Gateway and run WED against it until WED exits."""
+def import_session(icao: str) -> bool:
+    """Serve the work copy on a local Gateway and run WED against it until WED exits.
+    Returns False when WED was closed without File > Save (the import leftovers are removed then)."""
     if is_running():
         raise RuntimeError("WED is already running - close it first (it must start with the local gateway URL)")
     ensure_package(icao)
     with isolated_gateway_cache(icao):
         _import_session(icao)
     print("WED Gateway cache restored.", flush=True)
-    try:
-        print(patch_scenery_id(icao))
-    except FileNotFoundError as e:
-        print(f"not patched: {e}")
+    if not wed_xml(icao).exists():
+        removed = remove_import_leftovers(icao)
+        print(f"NOT SAVED: no earth.wed.xml in the package. Removed leftovers: {', '.join(removed) or '-'}",
+              flush=True)
+        return False
+    print(patch_scenery_id(icao))
+    return True
+
+
+def remove_import_leftovers(icao: str) -> list[str]:
+    """Files WED writes during 'Import from Gateway' (and Validate) that break the next import
+    when no earth.wed.xml was saved next to them."""
+    removed = []
+    for name in (f"{icao}.dat", f"{icao}.txt", f"{icao}.zip", "validation_report.txt"):
+        p = package_dir(icao) / name
+        if p.exists():
+            p.unlink()
+            removed.append(name)
+    return removed
 
 
 def _import_session(icao: str) -> None:
@@ -130,7 +146,8 @@ def _import_session(icao: str) -> None:
     print(f"local gateway {url}  synthetic scenery id {info['synthetic_scenery_id']}", flush=True)
     proc = launch(icao, url)
     print(f"WED started (pid {proc.pid}). In WED: File > Import from Gateway > {icao} > newest "
-          "version (gwup-local) > Import, then File > Save. Close WED when done.", flush=True)
+          "version (gwup-local) > Import; select the airport > Airport > Mow Grass (if not mowed yet); "
+          "File > Save (Ctrl+S); File > Validate; close WED without saving again.", flush=True)
     proc.wait()
     srv.shutdown()
     print("WED closed.", flush=True)
