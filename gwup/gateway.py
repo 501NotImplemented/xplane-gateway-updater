@@ -35,6 +35,16 @@ def airport(icao: str) -> dict:
         raise
 
 
+def airport_or_none(icao: str) -> dict | None:
+    """The airport record, or None while it has no scenery on the Gateway (404, 'Awaiting Scenery')."""
+    try:
+        return _get(f"airport/{icao.upper()}")["airport"]
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 404:
+            return None
+        raise
+
+
 def scenery(scenery_id: int | str) -> dict:
     return _get(f"scenery/{scenery_id}")["scenery"]
 
@@ -94,12 +104,12 @@ def load_meta(icao: str) -> dict:
 def is_still_recommended(icao: str) -> tuple[bool, int | None]:
     """True if nobody published a newer recommended version since our download."""
     meta = load_meta(icao)
-    try:
-        now = airport(icao).get("recommendedSceneryId")
-    except requests.HTTPError as e:
-        if meta.get("new_airport") and e.response is not None and e.response.status_code == 404:
+    apt = airport_or_none(icao)
+    if apt is None:
+        if meta.get("new_airport"):
             return True, None   # still not on the Gateway
-        raise
+        raise SystemExit(f"{icao.upper()}: no scenery on the Gateway any more")
+    now = apt.get("recommendedSceneryId")
     # compare with the recommended version seen at download, not the parent: an airport
     # whose versions were all declined has no recommended one, and the parent is a declined
     # version (XUK0057). Older gateway.json files lack the key; there parent == recommended.

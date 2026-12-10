@@ -258,7 +258,7 @@ def cmd_upload_prep(a):
     same, now = gateway.is_still_recommended(icao)
     if not same:
         sys.exit(f"refused: Gateway recommended version changed to #{now} since download - merge first")
-    apt = gateway.airport(icao)
+    apt = gateway.airport_or_none(icao) or {}   # None: new airport, still 'Awaiting Scenery'
     if apt.get("checkedOutBy"):
         print(f"WARNING: checked out by {apt['checkedOutBy']} until {apt.get('checkOutEndDate')}")
     lines = (config.airport_dir(icao) / "artist_comments.txt").read_text(encoding="utf-8").splitlines()

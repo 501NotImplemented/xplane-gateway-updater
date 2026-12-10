@@ -176,6 +176,42 @@ def taxiway_overlaps_runway(ctx, opt):
     return out
 
 
+@check("pavement_gap", "Taxiway/apron polygons that stop short of a runway or another pavement",
+       max_gap_m="largest gap still treated as a join that was meant to close (default 3)",
+       min_overlap_m2="overlap a join needs to count as closed (default 1)",
+       min_gap_m="smaller gaps are edges snapped together, as WED snaps them (default 0.05)")
+def pavement_gap(ctx, opt):
+    """A pavement that nearly meets a runway or another pavement must overlap it: an edge laid
+    along the other edge leaves a hairline gap of terrain in WED and the sim (XUK0069 apron)."""
+    from shapely.geometry import Polygon
+
+    max_gap = float(opt.get("max_gap_m", 3))
+    min_ov = float(opt.get("min_overlap_m2", 1))
+    min_gap = float(opt.get("min_gap_m", 0.05))
+    shapes = []
+    for rw in ctx.apt.runways:
+        if rw["kind"] == "land":
+            shapes.append((f"runway {rw['ends'][0]['name']}/{rw['ends'][1]['name']}",
+                           Polygon(_runway_rect(ctx.fr, rw))))
+    pav = []
+    for c in ctx.apt.pavements:
+        rings = [[ctx.fr.xy(p) for p in r] for r in c.rings if len(r) >= 3]
+        if rings:
+            poly = Polygon(rings[0], rings[1:]).buffer(0)
+            pav.append((f"pavement '{c.name or '(unnamed)'}' (line {c.line_no})", poly))
+    out = []
+    for i, (name, poly) in enumerate(pav):
+        for oname, other in shapes + pav[i + 1:]:  # each pavement pair once
+            gap = poly.distance(other)
+            if gap > max_gap or gap < min_gap:
+                continue
+            ov = poly.intersection(other).area
+            if ov >= min_ov:
+                continue
+            out.append(f"{name} and {oname}: {gap:.2f} m gap - extend it about 1-2 m into the other")
+    return out
+
+
 @check("objects_on_runway", "3D objects standing on a runway")
 def objects_on_runway(ctx, opt):
     out = []

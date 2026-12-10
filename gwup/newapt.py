@@ -168,8 +168,23 @@ def nearest_gateway_meta(lat: float, lon: float, ident: str, k: int = 25) -> dic
             if v and (pattern is None or re.match(pattern, v)):
                 c[v] = c.get(v, 0) + 1
         return max(c, key=c.get) if c else ""
+
+    # Transition altitude and level are voted as one pair and kept only if WED accepts it
+    # (altitude 0-3000 ft below the level): separate votes gave 10010/10000 on XUK0068,
+    # which WED validation rejects.
+    pairs: dict[tuple[str, str], int] = {}
+    for _, m in near:
+        ta, tl = (m.get("transition_alt") or "").strip(), (m.get("transition_level") or "").strip()
+        if ta and tl:
+            pairs[(ta, tl)] = pairs.get((ta, tl), 0) + 1
+    ta, tl = max(pairs, key=pairs.get) if pairs else ("", "")
+    try:
+        if not 0 <= float(tl) - float(ta) <= 3000:
+            ta = tl = ""
+    except ValueError:
+        ta = tl = ""
     return {"country": vote("country", r"^[A-Z]{3} \S"), "region_code": vote("region_code"),
-            "transition_alt": vote("transition_alt"), "transition_level": vote("transition_level"),
+            "transition_alt": ta, "transition_level": tl,
             "_from": f"{len(near)} nearest Gateway airports (within {near[-1][0] / 1000:.0f} km)"}
 
 
