@@ -511,6 +511,47 @@ def hot_zone_missing(ctx, opt):
     return out
 
 
+def _runway_name(rw) -> str:
+    return f"{rw['ends'][0]['name']}/{rw['ends'][1]['name']}"
+
+
+def _edge_on_runway(fr, e, a, b, rw) -> bool:
+    """A runway route belongs to rw when it carries rw's name or lies along rw."""
+    names = {_runway_name(rw), f"{rw['ends'][1]['name']}/{rw['ends'][0]['name']}"}
+    if e["name"].strip() in names:
+        return True
+    own = _runway_rect(fr, rw, extra_w=5.0)
+    return _inside(a, own) and _inside(b, own)
+
+
+@check("hot_zone_crossing_runway", "Runway routes crossing another runway without its hot zones (WED)")
+def hot_zone_crossing_runway(ctx, opt):
+    """WED: 'Taxi route 17/35 is too close to runway 11 and now must be marked active for 11'.
+    hot_zone_missing skips runway routes; at crossing runways the runway route of one runway
+    needs departure+arrival zones for the other near the crossing."""
+    out = []
+    lands = [rw for rw in ctx.apt.runways if rw["kind"] == "land"]
+    for rw in lands:
+        ends = {rw["ends"][0]["name"], rw["ends"][1]["name"]}
+        rect = _runway_rect(ctx.fr, rw, extra_w=30.0)
+        bad = []
+        for e, a, b in _taxi_segments(ctx):
+            if e["type"] != "runway" or _edge_on_runway(ctx.fr, e, a, b, rw):
+                continue
+            if not _seg_hits_poly(a, b, rect):
+                continue
+            for kind in ("departure", "arrival"):
+                marked = {r for z, rws in e["zones"] if z == kind for r in rws.split(",")}
+                if not ends <= marked:
+                    bad.append(f"{e['a']}-{e['b']}" + (f" ({e['name']})" if e["name"] else ""))
+                    break
+        if bad:
+            out.append(f"runway route(s) {', '.join(bad[:8])} cross runway {_runway_name(rw)} without departure+"
+                       f"arrival zones for {','.join(sorted(ends))} (WED error): split the runway route a "
+                       "short way either side of the crossing and mark only those segments")
+    return out
+
+
 @check("hot_zone_dead_end", "Hot-zone taxi routes not connected to other routes at both ends (WED)")
 def hot_zone_dead_end(ctx, opt):
     """WED: 'Taxi routes with HotZone tags must be connected on both ends to other taxi routes'.
