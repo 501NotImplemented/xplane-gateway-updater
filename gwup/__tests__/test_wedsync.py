@@ -23,6 +23,13 @@ XML = """<?xml version="1.0"?>
   <point latitude="50.0" longitude="23.01" split="0" ctrl_latitude_hi="0.0" ctrl_longitude_hi="0.0"/></object>
 <object class="WED_SimpleBoundaryNode" id="8" parent_id="5"><children/>
   <point latitude="50.01" longitude="23.0"/></object>
+<object class="WED_StringPlacement" id="10" parent_id="1"><children><child id="11"/></children>
+  <string_placement resource="lib/airport/markings/grass_runway/edge_marker.str"/></object>
+<object class="WED_Ring" id="11" parent_id="10"><children><child id="12"/><child id="13"/></children></object>
+<object class="WED_SimpleBezierBoundaryNode" id="12" parent_id="11"><children/>
+  <point latitude="50.0" longitude="23.0" split="0" ctrl_latitude_hi="0.0" ctrl_longitude_hi="0.0"/></object>
+<object class="WED_SimpleBezierBoundaryNode" id="13" parent_id="11"><children/>
+  <point latitude="50.1" longitude="23.1" split="0" ctrl_latitude_hi="0.0" ctrl_longitude_hi="0.0"/></object>
 </objects></doc>
 """
 
@@ -63,7 +70,7 @@ def test_read_fx(files):
 
 def test_sync_keeps_existing_indices(files):
     x, t = files
-    assert wedsync.wed_sync(x, t) == (2, 1)
+    assert wedsync.wed_sync(x, t) == (2, 1, 0)
     d = dsftxt.parse(t.read_text(encoding="utf-8"))
     assert d.object_defs[0] == "lib/airport/landscape/windsock.obj"
     assert d.polygon_defs[0].endswith("edge_marker.str")
@@ -85,3 +92,39 @@ def test_sync_refuses_other_wed_changes(files):
     t.write_text(WORK.replace("OBJECT 0 23.300000000 50.300000000 10.00\n", ""), encoding="utf-8")
     with pytest.raises(ValueError, match="non-terrain_FX objects"):
         wedsync.wed_sync(x, t)
+
+
+MOVED = ('<point latitude="50.1" longitude="23.1" split="0"', '<point latitude="50.10001" longitude="23.10002" split="0"')
+
+
+def test_moved_node_is_carried_over(files, tmp_path):
+    x, t = files
+    bak = tmp_path / "bak.xml"
+    bak.write_text(XML, encoding="utf-8")
+    assert XML.count(MOVED[0]) == 1
+    x.write_text(XML.replace(*MOVED), encoding="utf-8")
+    assert wedsync.wed_sync(x, t, bak) == (2, 1, 1)
+    assert "POLYGON_POINT 23.100020000 50.100010000 23.100020000 50.100010000" in t.read_text(encoding="utf-8")
+
+
+def test_moved_node_without_baseline_refused(files):
+    x, t = files
+    x.write_text(XML.replace(*MOVED), encoding="utf-8")
+    with pytest.raises(ValueError, match="differ between WED and work"):
+        wedsync.wed_sync(x, t)
+    assert t.read_text(encoding="utf-8") == WORK
+
+
+@pytest.mark.parametrize("old,new", [
+    ('longitude="23.3" heading="10.0"', 'longitude="23.3" heading="55.0"'),      # object turned
+    ('longitude="23.3" heading="10.0"', 'longitude="23.4" heading="10.0"'),      # object moved
+    ('edge_marker.str', 'edge_line.str'),                                         # asset swapped
+])
+def test_other_edits_refused(files, tmp_path, old, new):
+    x, t = files
+    bak = tmp_path / "bak.xml"
+    bak.write_text(XML, encoding="utf-8")
+    x.write_text(XML.replace(old, new), encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot be carried over"):
+        wedsync.wed_sync(x, t, bak)
+    assert t.read_text(encoding="utf-8") == WORK

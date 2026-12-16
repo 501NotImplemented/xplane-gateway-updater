@@ -179,10 +179,12 @@ def cmd_wed_sync(a):
         sys.exit("work/ changed after the last wed-import - the WED project is not the work copy; re-import")
     txt = config.airport_dir(icao) / "work" / f"{icao}.txt"
     try:
-        n_obj, n_pol = wedsync.wed_sync(xml, txt)
+        bak = xml.with_name(xml.name + ".gwup.bak")       # the project as it was right after the import
+        n_obj, n_pol, n_mov = wedsync.wed_sync(xml, txt, bak if bak.exists() else None)
     except ValueError as e:
         sys.exit(f"wed-sync refused: {e}")
-    print(f"carried from WED into work/: {n_obj} terrain_FX object(s), {n_pol} polygon(s)")
+    print(f"carried from WED into work/: {n_obj} terrain_FX object(s), {n_pol} polygon(s), "
+          f"{n_mov} moved node(s)")
     state.mark(icao, "wed_imported", work_hash=state.work_hash(icao), synced_from_wed=True)
     cmd_wed_validate(a)
 

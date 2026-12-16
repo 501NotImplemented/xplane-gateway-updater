@@ -3,7 +3,8 @@
 Mow Grass is a WED function, so its result exists only in earth.wed.xml. Copying it into
 work/<ICAO>.txt by hand changes the work hash and used to force one more import/validate round,
 although WED had already validated exactly that content. wed_sync() merges the terrain_FX
-placements and, when nothing else differs, records that work/ now equals the validated project.
+placements and the polygon/facade nodes the user moved in WED; every other difference is refused, and
+each remaining point and object of work/ is compared with the project, so that work/ really equals it.
 """
 from __future__ import annotations
 
@@ -98,9 +99,155 @@ def merge(txt: str, fx: FxContent) -> str:
     return "\n".join(lines + body) + "\n"
 
 
-def wed_sync(xml_path: Path, txt_path: Path) -> tuple[int, int]:
-    """Merge terrain_FX from earth.wed.xml into work's DSF text. Returns (objects, polygons) added.
-    Raises ValueError when the merge would not be faithful."""
+NODE_CLASSES = ("WED_SimpleBoundaryNode", "WED_SimpleBezierBoundaryNode", "WED_FacadeNode")
+_IGNORED = ("WED_Select", "WED_KeyObjects")
+TOL = 2e-9          # degrees; both files carry 9 decimals
+
+
+def _objects(xml_path: Path) -> dict:
+    return {o.get("id"): o for o in ET.parse(xml_path).getroot().iter("object")}
+
+
+def _name(o) -> str:
+    h = o.find("hierarchy")
+    return h.get("name", "") if h is not None else ""
+
+
+def _resource(o) -> str:
+    return next((e.get("resource") for e in o if e.get("resource")), "")
+
+
+def _fx_ids(objs: dict) -> set:
+    """terrain_FX placements with everything below them, and the groups that hold nothing else."""
+    kids = {i: [c.get("id") for c in (o.find("children") if o.find("children") is not None else ())]
+            for i, o in objs.items()}
+    out: set = set()
+
+    def take(i):
+        out.add(i)
+        for k in kids.get(i, ()):
+            take(k)
+    for i, o in objs.items():
+        if _resource(o).startswith(FX_PREFIX):
+            take(i)
+    grown = True
+    while grown:
+        grown = False
+        for i, o in objs.items():
+            if i not in out and o.get("class") == "WED_Group" and kids[i] and all(k in out for k in kids[i]):
+                out.add(i)
+                grown = True
+    return out
+
+
+def moved_nodes(imported: Path, saved: Path) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    """Polygon/facade nodes moved in WED since the import: [((lon, lat) before, (lon, lat) now)].
+    Raises ValueError for any other change outside terrain_FX."""
+    a, b = _objects(imported), _objects(saved)
+    fa, fb = _fx_ids(a), _fx_ids(b)
+    moves, other = [], []
+    for i in sorted((a.keys() - fa) ^ (b.keys() - fb)):
+        o = b.get(i) if i in b else a[i]
+        if o.get("class") not in _IGNORED:
+            other.append(f"{'added' if i in b else 'removed'} {o.get('class')} {_name(o)}")
+
+    def flat(o, fx):
+        d = {("parent",): o.get("parent_id")}
+        for e in o:
+            if e.tag == "children":
+                d[("children",)] = tuple(c.get("id") for c in e if c.get("id") not in fx)
+            elif e.tag != "viewers":
+                d.update({(e.tag, k): v for k, v in e.attrib.items()})
+                if len(e):
+                    d[(e.tag, "/")] = b"".join(ET.tostring(c).strip() for c in e)
+        return d
+    for i in a.keys() & b.keys():
+        if i in fa or i in fb or a[i].get("class") in _IGNORED:
+            continue
+        x, y = flat(a[i], fa), flat(b[i], fb)
+        diff = {k for k in x.keys() | y.keys() if x.get(k) != y.get(k)} - {("airport", "scenery_id")}
+        if not diff:
+            continue
+        if diff <= {("point", "latitude"), ("point", "longitude")} and b[i].get("class") in NODE_CLASSES:
+            moves.append(tuple((float(d[("point", "longitude")]), float(d[("point", "latitude")])) for d in (x, y)))
+        else:
+            other.append(f"changed {b[i].get('class')} {_name(b[i])}: {sorted('.'.join(k) for k in diff)}")
+    if other:
+        raise ValueError("WED holds changes that cannot be carried over automatically - put them into work/ "
+                         "and re-import:\n  " + "\n  ".join(other[:20]))
+    return moves
+
+
+def apply_moves(txt: str, moves) -> str:
+    """Move the matching POLYGON_POINTs; a bezier control point travels with its node."""
+    lines = txt.split("\n")
+    pts = [(n, [float(v) for v in l.split()[1:]]) for n, l in enumerate(lines) if l.startswith("POLYGON_POINT ")]
+    for (lo0, la0), (lo1, la1) in moves:
+        hit = [(n, v) for n, v in pts if abs(v[0] - lo0) < TOL and abs(v[1] - la0) < TOL]
+        if len(hit) != 1:
+            raise ValueError(f"node {la0:.9f} {lo0:.9f} moved in WED matches {len(hit)} points in work - "
+                             "carry it over by hand and re-import")
+        n, v = hit[0]
+        new = [lo1, la1]
+        if len(v) == 4:
+            new += [v[2] + lo1 - lo0, v[3] + la1 - la0]
+        elif len(v) != 2:
+            raise ValueError(f"node {la0:.9f} {lo0:.9f}: cannot move a point with {len(v)} values")
+        lines[n] = "POLYGON_POINT " + " ".join(f"{c:.9f}" for c in new)
+    return "\n".join(lines)
+
+
+def differences(xml_path: Path, txt: str) -> list[str]:
+    """Nodes and objects present in only one of the WED project and the DSF text (terrain_FX left out)."""
+    objs = _objects(xml_path)
+    fx = _fx_ids(objs)
+    node, obj = [], []
+    for i, o in objs.items():
+        if i in fx:
+            continue
+        pt = o.find("point")
+        if o.get("class") in NODE_CLASSES:
+            up = objs.get(o.get("parent_id"))
+            while up is not None and not _resource(up):
+                up = objs.get(up.get("parent_id"))
+            if up is not None:               # nodes of apt.dat shapes have no resource above them
+                node.append((float(pt.get("longitude")), float(pt.get("latitude"))))
+        elif o.get("class") == "WED_ObjPlacement":
+            obj.append((float(pt.get("longitude")), float(pt.get("latitude"))))
+    w_node, w_obj, skip = [], [], False
+    work = dsftxt.parse(txt)
+    for l in txt.split("\n"):
+        f = l.split()
+        if l.startswith("BEGIN_POLYGON "):
+            skip = work.polygon_defs[int(f[1])].startswith(FX_PREFIX)
+        elif l.startswith("POLYGON_POINT ") and not skip:
+            w_node.append((float(f[1]), float(f[2])))
+        elif l.startswith("OBJECT ") and not work.object_defs[int(f[1])].startswith(FX_PREFIX):
+            w_obj.append((float(f[2]), float(f[3])))
+
+    def unmatched(p, q, what):
+        """points of p without a partner in q, each partner used once"""
+        grid: dict = {}
+        for lo, la in q:
+            grid.setdefault((round(lo, 7), round(la, 7)), []).append((lo, la))
+        out = []
+        for lo, la in p:
+            near = [(k, c) for dx in (0, -1e-7, 1e-7) for dy in (0, -1e-7, 1e-7)
+                    for k in [(round(round(lo, 7) + dx, 7), round(round(la, 7) + dy, 7))]
+                    for c in grid.get(k, ()) if abs(c[0] - lo) < TOL and abs(c[1] - la) < TOL]
+            if near:
+                grid[near[0][0]].remove(near[0][1])
+            else:
+                out.append(f"{what} {la:.9f} {lo:.9f}")
+        return out
+    return (unmatched(node, w_node, "node only in WED:") + unmatched(w_node, node, "node only in work:")
+            + unmatched(obj, w_obj, "object only in WED:") + unmatched(w_obj, obj, "object only in work:"))
+
+
+def wed_sync(xml_path: Path, txt_path: Path, imported: Path | None = None) -> tuple[int, int, int]:
+    """Merge terrain_FX and, given the project as imported, moved polygon/facade nodes from earth.wed.xml
+    into work's DSF text. Returns (objects, polygons) added and nodes moved.
+    Raises ValueError when the merge would not be faithful; work is then left unchanged."""
     fx = read_fx(xml_path)
     if fx.unsupported:
         raise ValueError(f"terrain_FX lines/strings/forests are not supported yet: {sorted(set(fx.unsupported))}")
@@ -112,8 +259,14 @@ def wed_sync(xml_path: Path, txt_path: Path) -> tuple[int, int]:
     if fx.other_objects != len(work.objects):
         raise ValueError(f"earth.wed.xml has {fx.other_objects} non-terrain_FX objects, work has "
                          f"{len(work.objects)}: WED holds other changes - carry them over by hand and re-import")
-    if not fx.objects and not fx.polygons:
-        return 0, 0
+    moves = moved_nodes(imported, xml_path) if imported is not None else []
+    txt = apply_moves(txt, moves)
+    left = differences(xml_path, txt)
+    if left:
+        raise ValueError(f"{len(left)} point(s) differ between WED and work - carry them over by hand and "
+                         "re-import:\n  " + "\n  ".join(left[:20]))
+    if not fx.objects and not fx.polygons and not moves:
+        return 0, 0, 0
     merged = merge(txt, fx)
     back = dsftxt.parse(merged)
     got = sorted(a for a in (o.asset for o in back.objects) if a.startswith(FX_PREFIX))
@@ -121,4 +274,4 @@ def wed_sync(xml_path: Path, txt_path: Path) -> tuple[int, int]:
             sum(p.asset.startswith(FX_PREFIX) for p in back.polygons) != len(fx.polygons):
         raise ValueError("merge check failed - work left unchanged")
     txt_path.write_text(merged, encoding="utf-8")
-    return len(fx.objects), len(fx.polygons)
+    return len(fx.objects), len(fx.polygons), len(moves)
