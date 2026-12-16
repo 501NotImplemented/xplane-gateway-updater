@@ -555,7 +555,9 @@ def hot_zone_crossing_runway(ctx, opt):
 @check("hot_zone_dead_end", "Hot-zone taxi routes not connected to other routes at both ends (WED)")
 def hot_zone_dead_end(ctx, opt):
     """WED: 'Taxi routes with HotZone tags must be connected on both ends to other taxi routes'.
-    A hold-short edge that stops at its hold-short node (nothing beyond it) is the usual case."""
+    A hold-short edge that stops at its hold-short node (nothing beyond it) is the usual case.
+    Runway-type routes are not judged: WED's own export tags them with their runway's zones, and
+    they end at the runway ends by design (XEP000A #113565 validated and uploaded so)."""
     edges = [e for e in ctx.apt.taxi_edges if e["type"] != "ground"]
     degree: dict[str, int] = {}
     for e in edges:
@@ -563,7 +565,7 @@ def hot_zone_dead_end(ctx, opt):
             degree[n] = degree.get(n, 0) + 1
     bad = []
     for e in edges:
-        if not e["zones"]:
+        if not e["zones"] or e["type"] == "runway":
             continue
         ends = [n for n in (e["a"], e["b"]) if degree.get(n, 0) < 2]
         if ends:
@@ -970,6 +972,32 @@ def apt_winding(ctx, opt):
                            f"{'clockwise' if k == 0 else 'counter-clockwise'}")
     return [f"{len(bad)} ring(s) wound the wrong way: {'; '.join(bad[:8])} - reverse them "
             "(outer rings counter-clockwise, holes clockwise)"] if bad else []
+
+
+@check("boundary_close_vertices", "Airport boundary vertices too close together "
+       "(WED: 'Airport Boundary has too close (<30m) vertices')",
+       min_m="vertices closer than this are an error (default 30)")
+def boundary_close_vertices(ctx, opt):
+    """WED refuses a boundary in which any two vertices (not only neighbours, holes included)
+    are less than 30 m apart."""
+    min_m = float(opt.get("min_m", 30))
+    out = []
+    for c in ctx.apt.boundaries:
+        pts = [(k, i, p) for k, r in enumerate(c.rings) for i, p in enumerate(r)]
+        close = []
+        for n, (k1, i1, p1) in enumerate(pts):
+            for k2, i2, p2 in pts[n + 1:]:
+                d = aptdat.dist_m(p1, p2)
+                if d < min_m:
+                    close.append((d, f"{'' if k1 == 0 else f'hole {k1} '}#{i1 + 1}/"
+                                     f"{'' if k2 == 0 else f'hole {k2} '}#{i2 + 1} {d:.0f} m"))
+        if close:
+            name = " ".join(c.header[1:]) or "boundary"
+            close.sort()
+            out.append(f"airport boundary '{name}': {len(close)} vertex pair(s) closer than {min_m:g} m "
+                       f"(WED error): {', '.join(t for _, t in close[:6])} - merge the two corners "
+                       "or move one along its edge")
+    return out
 
 
 @check("jagged_outlines", "Pavement or draped polygons with spikes or zigzags",

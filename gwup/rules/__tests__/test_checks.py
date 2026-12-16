@@ -39,6 +39,13 @@ def test_hot_zone_connected_both_ends():
     assert checks.hot_zone_dead_end(ctx(APT.format(extra="1202 3 4 twoway taxiway_A")), {}) == []
 
 
+def test_hot_zone_dead_end_skips_runway_routes():
+    # As WED exports it: the runway route carries its own zones and ends at the runway ends.
+    apt = APT.format(extra="1202 3 4 twoway taxiway_A").replace(
+        "1202 1 2 twoway runway 12/30", "1202 1 2 twoway runway 12/30\n1204 departure 12,30\n1204 arrival 12,30")
+    assert checks.hot_zone_dead_end(ctx(apt), {}) == []
+
+
 def test_hot_zone_dead_end_ignores_ground_routes():
     out = checks.hot_zone_dead_end(ctx(APT.format(extra="1206 3 4 twoway")), {})
     assert len(out) == 1
@@ -120,6 +127,45 @@ def test_crossing_runway_with_zones():
 def test_crossing_runway_own_route_not_flagged():
     out = checks.hot_zone_crossing_runway(cross_ctx(z1836="1204 departure 09,27\n1204 arrival 09,27"), {})
     assert len(out) == 1 and "cross runway 18/36" in out[0] and "3-1" not in out[0]
+
+
+def _boundary_apt(ring):
+    """apt.dat text with one boundary ring of (dlat_m, dlon_m) offsets from 50N 23E."""
+    lines = ["130 Airport Boundary"]
+    for i, (dy, dx) in enumerate(ring):
+        lat = 50.0 + dy / 111195.0
+        lon = 23.0 + dx / (111195.0 * 0.6427876)
+        code = "113" if i == len(ring) - 1 else "111"
+        lines.append(f"{code} {lat:.8f} {lon:.8f}")
+    return APT.format(extra="\n".join(lines))
+
+
+SQUARE = [(0, 0), (0, 500), (500, 500), (500, 0)]
+
+
+def test_boundary_close_vertices_square_passes():
+    assert checks.boundary_close_vertices(ctx(_boundary_apt(SQUARE)), {}) == []
+
+
+def test_boundary_close_vertices_neighbours_17m():
+    out = checks.boundary_close_vertices(ctx(_boundary_apt(SQUARE[:3] + [(500, 17)] + SQUARE[3:])), {})
+    assert len(out) == 1 and "1 vertex pair" in out[0] and "17 m" in out[0] and "#4/#5" in out[0]
+
+
+def test_boundary_close_vertices_non_neighbours():
+    # a narrow neck: vertices 2 and 5 are 17 m apart across it, but not neighbours
+    neck = [(0, 0), (0, 200), (300, 200), (300, 400), (317, 400), (317, 200), (600, 200), (600, 0)]
+    out = checks.boundary_close_vertices(ctx(_boundary_apt(neck)), {})
+    assert len(out) == 1 and "#3/#6 17 m" in out[0]
+
+
+def test_boundary_close_vertices_31m_passes():
+    assert checks.boundary_close_vertices(ctx(_boundary_apt(SQUARE[:3] + [(500, 31)] + SQUARE[3:])), {}) == []
+
+
+def test_boundary_close_vertices_min_m_setting():
+    apt = _boundary_apt(SQUARE[:3] + [(500, 31)] + SQUARE[3:])
+    assert len(checks.boundary_close_vertices(ctx(apt), {"min_m": 40})) == 1
 
 
 # --- texture_heading: 25 x 400 m strips, offsets in metres from 50N 23E
