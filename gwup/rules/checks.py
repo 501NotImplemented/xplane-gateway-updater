@@ -682,25 +682,67 @@ def objects_overlap(ctx, opt):
             + (" ..." if len(bad) > 12 else "")] if bad else []
 
 
-@check("texture_heading","Directional pavement textures left at heading 0 on rotated pavements",
-       min_deg="smallest misalignment reported (default 15)")
+def _grid_fit(edges, heading, tol):
+    """Metres of edges within tol of the slab grid (heading, +90, +180, +270)."""
+    return sum(L for a, L in edges if abs((a - heading + 45) % 90 - 45) <= tol)
+
+
+@check("texture_heading", "Texture heading of concrete/patterned pavement does not follow its edges",
+       min_deg="smallest misalignment reported (default 15)",
+       split_m="edge metres in another direction that call for a split (default 200)")
 def texture_heading(ctx, opt):
-    """Directional pavement textures with heading 0 although the polygon is not N-S/E-W aligned."""
-    bad = []
+    """Concrete slabs and patterned asphalt (apt.dat pavements and draped lib/airport/ground/pavement
+    polygons, plain.pol excepted) whose texture heading does not match the pavement's straight edges, whatever the value.
+    The texture is a square grid, so headings 90 deg apart count as the same."""
+    tol, split_m = float(opt.get("min_deg", 15)), float(opt.get("split_m", 200))
+    items = []
     for c in ctx.apt.pavements:
         try:
             code, heading = int(c.header[1]), float(c.header[3])
         except (IndexError, ValueError):
             continue
-        directional = 20 <= code <= 38 or 50 <= code <= 57
-        if not directional or heading != 0 or not c.rings or c.area_m2() < 500:
+        if (code == 2 or 20 <= code <= 38 or 50 <= code <= 57) and c.rings and c.area_m2() >= 500:
+            items.append((f"'{c.name or '(unnamed)'}' (line {c.line_no})", heading, c.rings))
+    for n, p in enumerate(ctx.dsf.polygons):
+        # 65535 = UV-mapped, no heading
+        if p.kind == "pol" and p.asset.startswith("lib/airport/ground/pavement/") \
+                and not p.asset.endswith("/plain.pol") and p.rings \
+                and p.param.lstrip("-").isdigit() and int(p.param) < 65535 and aptdat.ring_area_m2(p.rings[0]) >= 100:
+            items.append((f"draped {'/'.join(p.asset.split('/')[-2:])} (polygon {n})", float(p.param), p.rings))
+    outer = [[ctx.fr.xy(q) for q in c.rings[0]] for c in ctx.apt.pavements if c.rings]
+    bad, split = [], []
+    for name, heading, rings in items:
+        own = [ctx.fr.xy(q) for q in rings[0]]
+        others = [o for o in outer if o != own]
+        edges = []
+        for r in rings:
+            xy = [ctx.fr.xy(q) for q in r]
+            for (x1, y1), (x2, y2) in zip(xy, xy[1:] + xy[:1]):
+                L = math.hypot(x2 - x1, y2 - y1)
+                mid = ((x1 + x2) / 2, (y1 + y2) / 2)
+                # shorter ones are fillets; an edge inside another pavement is a seam, not a slab edge
+                if L >= 10 and not any(_inside(mid, o) for o in others):
+                    edges.append((math.degrees(math.atan2(x2 - x1, y2 - y1)) % 360, L))
+        if not edges:
             continue
-        ang = _principal_angle([ctx.fr.xy(p) for p in c.rings[0]])
-        off = min(ang % 90, 90 - ang % 90)
-        if off > float(opt.get("min_deg", 15)):
-            bad.append(f"'{c.name or '(unnamed)'}' (line {c.line_no}, edges at ~{ang:.0f}°)")
-    return [f"{len(bad)} pavement(s) with texture heading 0 not matching their layout: "
-            f"{', '.join(bad[:5])}"] if bad else []
+        best = max((a % 90 for a, _ in edges), key=lambda h: _grid_fit(edges, h, tol))
+        if _grid_fit(edges, heading, tol) < .6 * _grid_fit(edges, best, tol):
+            bad.append(f"{name}: {heading:.0f}°, edges at {best:.0f}°/{best + 90:.0f}°")
+            continue
+        rest = [(a, L) for a, L in edges if abs((a - heading + 45) % 90 - 45) > tol]
+        if rest:
+            other = max((a % 90 for a, _ in rest), key=lambda h: _grid_fit(rest, h, tol / 2))
+            m = _grid_fit(rest, other, tol / 2)
+            if m >= split_m:
+                split.append(f"{name}: {heading:.0f}°, but {m:.0f} m of edges at {other:.0f}°/{other + 90:.0f}°")
+    out = []
+    if bad:
+        out.append(f"{len(bad)} pavement(s) with a texture heading that does not follow their edges: "
+                   f"{'; '.join(bad[:6])}")
+    if split:
+        out.append(f"{len(split)} pavement(s) run in two directions, one texture heading cannot fit both - "
+                   f"split them where the direction changes: {'; '.join(split[:6])}")
+    return out
 
 
 # --- checks added from the moderator's recurring phrases (2026-12 comment survey) ------

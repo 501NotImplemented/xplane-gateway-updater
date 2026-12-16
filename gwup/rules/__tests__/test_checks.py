@@ -1,3 +1,4 @@
+import math
 from types import SimpleNamespace
 
 from gwup import aptdat, dsftxt
@@ -119,3 +120,75 @@ def test_crossing_runway_with_zones():
 def test_crossing_runway_own_route_not_flagged():
     out = checks.hot_zone_crossing_runway(cross_ctx(z1836="1204 departure 09,27\n1204 arrival 09,27"), {})
     assert len(out) == 1 and "cross runway 18/36" in out[0] and "3-1" not in out[0]
+
+
+# --- texture_heading: 25 x 400 m strips, offsets in metres from 50N 23E
+
+def _strip(heading, length=400, width=25, at=(0, 0)):
+    """ring of (dlat_m, dlon_m) for a strip running `length` m towards `heading`."""
+    a = math.radians(heading)
+    u, v = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
+    return [(at[0] + u[0] * s + v[0] * t, at[1] + u[1] * s + v[1] * t)
+            for s, t in ((0, 0), (length, 0), (length, width), (0, width))]
+
+
+def _ll(dy, dx):
+    return 50.0 + dy / 111195.0, 23.0 + dx / (111195.0 * 0.6427876)
+
+
+def _tex_ctx(ring, heading, surface=2, dsf=""):
+    from gwup.rules import Ctx
+    lines = [f"110 {surface} 0.25 {heading:.2f} Taxiway X"]
+    for i, p in enumerate(ring):
+        lines.append("%s %.8f %.8f" % ("113" if i == len(ring) - 1 else "111", *_ll(*p)))
+    return Ctx(aptdat.parse(APT.format(extra="\n".join(lines)))[0], dsftxt.parse(dsf), {})
+
+
+def test_texture_heading_concrete_left_at_zero():
+    out = checks.texture_heading(_tex_ctx(_strip(35), 0), {})
+    assert len(out) == 1 and "Taxiway X" in out[0] and "0°" in out[0]
+
+
+def test_texture_heading_wrong_value_found():
+    assert len(checks.texture_heading(_tex_ctx(_strip(35), 80), {})) == 1
+
+
+def test_texture_heading_along_either_way_or_slab_grid_passes():
+    for h in (35, 215, 125, 40):
+        assert checks.texture_heading(_tex_ctx(_strip(35), h), {}) == []
+
+
+def test_texture_heading_plain_asphalt_passes():
+    assert checks.texture_heading(_tex_ctx(_strip(35), 0, surface=1), {}) == []
+
+
+def test_texture_heading_two_directions_in_one_pavement():
+    # a V: one arm to 0 deg, one to 40 deg; the heading fits only the first
+    a, b = _strip(0), _strip(40)
+    ring = [a[3], a[2], a[1], a[0], b[1], b[2]]
+    out = checks.texture_heading(_tex_ctx(ring, 0), {})
+    assert len(out) == 1 and "split" in out[0]
+
+
+def _draped(heading, asset="lib/airport/ground/pavement/concrete_L/worn.pol"):
+    pts = "\n".join("POLYGON_POINT %.8f %.8f" % _ll(*p)[::-1] for p in _strip(35))
+    return f"POLYGON_DEF {asset}\nBEGIN_POLYGON 0 {heading} 2\nBEGIN_WINDING\n{pts}\nEND_WINDING\nEND_POLYGON\n"
+
+
+def test_texture_heading_draped_concrete():
+    good = _strip(35), 35
+    assert len(checks.texture_heading(_tex_ctx(*good, dsf=_draped(0)), {})) == 1
+    assert checks.texture_heading(_tex_ctx(*good, dsf=_draped(35)), {}) == []
+    assert checks.texture_heading(_tex_ctx(*good, dsf=_draped(65535)), {}) == []
+    assert checks.texture_heading(_tex_ctx(*good, dsf=_draped(0, "lib/airport/ground/pavement/concrete/plain.pol")), {}) == []
+    assert checks.texture_heading(_tex_ctx(*good, dsf=_draped(0, "lib/airport/ground/terrain/soil_light/broken.pol")), {}) == []
+
+
+def test_texture_heading_seam_between_pieces_ignored():
+    # a 0 deg pavement cut obliquely (40 deg); the cut lies inside the neighbouring piece and vice versa
+    wide = [(0, 0), (300, 0), (300 + 200 / math.tan(math.radians(40)), 200), (0, 200)]
+    other = [(275, -10), (545, 210), (545, 230), (900, 230), (900, -10)]
+    c = _tex_ctx(wide, 0)
+    assert "split" in checks.texture_heading(c, {})[0]
+    c.apt.chains.append(_tex_ctx(other, 0).apt.pavements[0])
+    assert checks.texture_heading(c, {}) == []
