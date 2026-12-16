@@ -185,5 +185,30 @@ def airport_dir(icao: str) -> Path:
     return get("airports_dir") / icao.upper()
 
 
+def readable_name(name: str, limit: int = 40) -> str:
+    """Airport name as a folder-safe ASCII suffix: 'Vadul lui Vodă' -> 'Vadul_lui_Voda'."""
+    import re
+    import unicodedata
+    ascii_ = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9]+", "_", ascii_).strip("_")[:limit].rstrip("_")
+
+
+def airport_name(icao: str) -> str:
+    """Name from the airport's apt.dat header (work/, else original/); '' if none is there yet."""
+    base = airport_dir(icao)
+    for f in (base / "work" / f"{icao.upper()}.dat", base / "original" / f"{icao.upper()}.dat"):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    t = line.split()
+                    if len(t) >= 5 and t[0] in ("1", "16", "17"):
+                        return " ".join(t[5:])
+        except OSError:
+            continue
+    return ""
+
+
 def package_name(icao: str) -> str:
-    return f"{PACKAGE_PREFIX}{icao.upper()}"
+    """Scenery folder WED opens: GWUP_<ICAO>_<Name>, so the ID is readable in WED's package list."""
+    suffix = readable_name(airport_name(icao))
+    return f"{PACKAGE_PREFIX}{icao.upper()}" + (f"_{suffix}" if suffix else "")

@@ -166,12 +166,13 @@ def cmd_wed_sync(a):
     if wed.is_running():
         sys.exit("close WED first")
     xml = wed.wed_xml(icao)
-    rpt = wed.package_dir(icao) / "validation_report.txt"
     if not xml.exists():
         sys.exit("no earth.wed.xml - import and File > Save in WED first")
     rep = wed.validation_report(icao)
-    if not rep["exists"] or rpt.stat().st_mtime < xml.stat().st_mtime:
-        sys.exit("validate in WED after the last save first (File > Validate, then close without saving)")
+    ok, why = wed.report_is_current(icao)
+    if not ok:
+        sys.exit(f"{why}: validate in WED after the last save first (File > Validate, then close "
+                 "without saving)")
     if rep["errors"]:
         sys.exit(f"WED validation has {len(rep['errors'])} error(s) - fix work/ and re-import:\n  "
                  + "\n  ".join(rep["errors"]))
@@ -198,7 +199,11 @@ def cmd_wed_open(a):
         sys.exit("WED is already running")
     wed.ensure_package(a.icao)
     p = wed.launch(a.icao)
-    print(f"WED started (pid {p.pid}) with package {config.package_name(a.icao)}")
+    print(f"WED started (pid {p.pid}) with package {config.package_name(a.icao)}", flush=True)
+    if a.no_wait:
+        return
+    wed.watch_validation(a.icao, p)  # snapshot at Validate time (see wed.report_is_current)
+    print("WED closed.", flush=True)
 
 
 def cmd_wed_validate(a):
@@ -208,9 +213,11 @@ def cmd_wed_validate(a):
         sys.exit("no earth.wed.xml - run wed-import first")
     if not rep["exists"]:
         sys.exit("no validation_report.txt - run File > Validate in WED (export target: Airport Scenery Gateway)")
-    rpt = wed.package_dir(a.icao) / "validation_report.txt"
-    if rpt.stat().st_mtime < xml.stat().st_mtime:
-        sys.exit("validation_report.txt is older than earth.wed.xml - validate again after the last save")
+    ok, why = wed.report_is_current(a.icao)
+    if not ok:
+        sys.exit(f"{why} - validate again after the last save")
+    if why != "validated after the last save":
+        print(f"note: {why}")
     st = state.load(a.icao)
     imp = st.get("wed_imported", {})
     if imp.get("work_hash") != state.work_hash(a.icao):
@@ -328,7 +335,7 @@ def cmd_upload_prep(a):
 def cmd_uploaded(a):
     state.mark(a.icao, "uploaded", scenery_id=a.scenery_id, content_hash=state.content_hash(a.icao))
     print("recorded")
-    # The work is on the Gateway now: drop Custom Scenery/GWUP_<ICAO> so the airport is not listed
+    # The work is on the Gateway now: drop Custom Scenery/GWUP_<ICAO>_<Name> so the airport is not listed
     # twice next to the user's own pack (the package stays in airports/<ICAO>/package as archive;
     # wed-import / wed-open recreate the junction when needed).
     link = wed.link_path(a.icao)
@@ -456,7 +463,9 @@ def main(argv=None):
     sp("wed-sync", cmd_wed_sync, "after WED Import+Mow Grass+Save+Validate: carry Mow Grass into work/ "
                                   "and record the validation (no second WED round)")
     sp("patch-scenery-id", cmd_patch, "set airport scenery_id in earth.wed.xml to the Gateway parent")
-    sp("wed-open", cmd_wed_open, "open the package in WED (real Gateway URL)")
+    s = sp("wed-open", cmd_wed_open, "open the package in WED (real Gateway URL); waits for WED to exit "
+                                     "and snapshots the project at each Validate")
+    s.add_argument("--no-wait", action="store_true", help="return right after starting WED (no snapshot)")
     sp("wed-validate", cmd_wed_validate, "read WED validation_report.txt and record the result")
     sp("review", cmd_review, "write REVIEW.md (before/after, changelog, validation)")
     s = sp("approve", cmd_approve, "record the USER's approval of the current content")

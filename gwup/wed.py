@@ -7,6 +7,7 @@ by Claude through computer use. This module does everything around them.
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import os
 import re
@@ -24,6 +25,17 @@ def package_dir(icao: str) -> Path:
 
 def link_path(icao: str) -> Path:
     return config.CUSTOM_SCENERY / config.package_name(icao)
+
+
+def stale_links(icao: str) -> list[Path]:
+    """Other junctions of this airport in Custom Scenery: GWUP_<ICAO> or GWUP_<ICAO>_<old name>."""
+    if not config.CUSTOM_SCENERY.exists():
+        return []
+    stem = f"{config.PACKAGE_PREFIX}{icao.upper()}"
+    keep = link_path(icao).name.lower()
+    return [p for p in config.CUSTOM_SCENERY.iterdir()
+            if (p.name.lower() == stem.lower() or p.name.lower().startswith(stem.lower() + "_"))
+            and p.name.lower() != keep and p.is_junction()]
 
 
 def is_running() -> bool:
@@ -45,7 +57,7 @@ def running_cmdlines() -> list[str]:
 
 
 def ensure_package(icao: str, fresh: bool = False) -> Path:
-    """airports/<ICAO>/package, exposed to WED as Custom Scenery/GWUP_<ICAO> (junction)."""
+    """airports/<ICAO>/package, exposed to WED as Custom Scenery/GWUP_<ICAO>_<Name> (junction)."""
     pkg = package_dir(icao)
     if fresh and pkg.exists():
         if is_running():
@@ -53,6 +65,8 @@ def ensure_package(icao: str, fresh: bool = False) -> Path:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         pkg.rename(pkg.with_name(f"package_{stamp}"))
     pkg.mkdir(parents=True, exist_ok=True)
+    for old in stale_links(icao):  # renamed package (name added or changed): junction only
+        subprocess.run(["cmd", "/c", "rmdir", str(old)], check=True, capture_output=True)
     link = link_path(icao)
     if not link.exists():
         subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(pkg)], check=True,
@@ -61,9 +75,9 @@ def ensure_package(icao: str, fresh: bool = False) -> Path:
 
 
 def remove_link(icao: str) -> None:
-    link = link_path(icao)
-    if link.exists():
-        subprocess.run(["cmd", "/c", "rmdir", str(link)], check=True)  # removes the junction only
+    for link in [link_path(icao)] + stale_links(icao):
+        if link.exists():
+            subprocess.run(["cmd", "/c", "rmdir", str(link)], check=True)  # removes the junction only
 
 
 def launch(icao: str, gateway_url: str | None = None) -> subprocess.Popen:
@@ -131,7 +145,8 @@ def remove_import_leftovers(icao: str) -> list[str]:
     """Files WED writes during 'Import from Gateway' (and Validate) that break the next import
     when no earth.wed.xml was saved next to them."""
     removed = []
-    for name in (f"{icao}.dat", f"{icao}.txt", f"{icao}.zip", "validation_report.txt"):
+    for name in (f"{icao}.dat", f"{icao}.txt", f"{icao}.zip", "validation_report.txt",
+                 validated_snapshot(icao).name):
         p = package_dir(icao) / name
         if p.exists():
             p.unlink()
@@ -148,13 +163,87 @@ def _import_session(icao: str) -> None:
     print(f"WED started (pid {proc.pid}). In WED: File > Import from Gateway > {icao} > newest "
           "version (gwup-local) > Import; select the airport > Airport > Mow Grass (if not mowed yet); "
           "File > Save (Ctrl+S); File > Validate; close WED without saving again.", flush=True)
-    proc.wait()
+    watch_validation(icao, proc)
     srv.shutdown()
     print("WED closed.", flush=True)
 
 
 def wed_xml(icao: str) -> Path:
     return package_dir(icao) / "earth.wed.xml"
+
+
+def validated_snapshot(icao: str) -> Path:
+    return package_dir(icao) / "earth.wed.xml.validated"
+
+
+def _report_path(icao: str) -> Path:
+    return package_dir(icao) / "validation_report.txt"
+
+
+def watch_validation(icao: str, proc: subprocess.Popen, poll: float = 1.0) -> None:
+    """Wait for WED to exit; each time File > Validate writes a new report, copy the saved
+    earth.wed.xml next to it. A save after Validate (WED asks 'Save?' on close, because Validate
+    changes the selection) then still counts when it changed nothing but the selection."""
+    rpt, xml, snap = _report_path(icao), wed_xml(icao), validated_snapshot(icao)
+    seen = rpt.stat().st_mtime_ns if rpt.exists() else None
+    while proc.poll() is None:
+        time.sleep(poll)
+        seen = _snapshot_if_new_report(rpt, xml, snap, seen)
+    _snapshot_if_new_report(rpt, xml, snap, seen)
+
+
+def _snapshot_if_new_report(rpt: Path, xml: Path, snap: Path, seen: int | None) -> int | None:
+    if not rpt.exists():
+        return seen
+    m = rpt.stat().st_mtime_ns
+    if m == seen:
+        return seen
+    if xml.exists() and xml.stat().st_mtime_ns <= m:  # the saved project is what was validated
+        shutil.copyfile(xml, snap)
+        os.utime(snap, ns=(m, m))  # tie the snapshot to this report
+    elif snap.exists():
+        snap.unlink()  # validated unsaved edits: nothing on disk proves what was validated
+    return m
+
+
+def canonical_project(text: str) -> list[str]:
+    """earth.wed.xml content without what a save after Validate may change on its own:
+    the selection, the scenery_id gwup patches, and the order objects are written in."""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(text)
+    out = []
+    for o in root.iter("object"):
+        o = copy.deepcopy(o)
+        if o.get("class") == "WED_Select":
+            for parent in o.iter():
+                for sel in [c for c in parent if c.tag == "sel"]:
+                    parent.remove(sel)
+        for a in o.iter("airport"):
+            a.attrib.pop("scenery_id", None)
+        for e in o.iter():
+            e.text = (e.text or "").strip() or None
+            e.tail = None
+        out.append(ET.tostring(o, encoding="unicode"))
+    return sorted(out, key=lambda s: int(re.search(r'\bid="(\d+)"', s).group(1)))
+
+
+def report_is_current(icao: str) -> tuple[bool, str]:
+    """validation_report.txt covers the saved earth.wed.xml: written after the last save, or the
+    later save differs from the project saved at Validate time only in selection/object order."""
+    rpt, xml, snap = _report_path(icao), wed_xml(icao), validated_snapshot(icao)
+    if not rpt.exists():
+        return False, "no validation_report.txt"
+    if not xml.exists():
+        return False, "no earth.wed.xml"
+    if rpt.stat().st_mtime_ns >= xml.stat().st_mtime_ns:
+        return True, "validated after the last save"
+    if snap.exists() and snap.stat().st_mtime_ns == rpt.stat().st_mtime_ns:
+        same = canonical_project(snap.read_text(encoding="utf-8")) == \
+            canonical_project(xml.read_text(encoding="utf-8"))
+        if same:
+            return True, "saved after Validate, but only the selection changed"
+        return False, "the project was changed and saved after Validate"
+    return False, "earth.wed.xml was saved after Validate"
 
 
 def patch_scenery_id(icao: str) -> str:
