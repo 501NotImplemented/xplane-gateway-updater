@@ -212,6 +212,67 @@ def pavement_gap(ctx, opt):
     return out
 
 
+@check("draped_join", "Draped road/path ends that stop short of, or only touch, the next surface",
+       reach_m="how far beyond an end the next surface is looked for (default 6)",
+       depth_m="mean overlap depth a join needs, over the width of the end (default 0.3)",
+       max_width_m="widest end still treated as a road or path (default 8)")
+def draped_join(ctx, opt):
+    """A draped road or path must overlap the next surface where it ends
+    (XUK001Z: the user moved three ends in WED by hand)."""
+    from shapely.geometry import LineString, Point, Polygon
+
+    reach = float(opt.get("reach_m", 6))
+    depth = float(opt.get("depth_m", 0.3))
+    max_w = float(opt.get("max_width_m", 8))
+    srf = []
+    for p in ctx.dsf.polygons:
+        if (p.kind == "pol" and p.rings and len(p.rings[0]) >= 4
+                and ("/ground/pavement/" in p.asset or "/ground/terrain/" in p.asset)
+                and "/grass" not in p.asset):
+            ring = [ctx.fr.xy(q) for q in p.rings[0]]
+            srf.append((p.asset.rsplit("/ground/", 1)[-1], ring, Polygon(ring).buffer(0), p.rings[0]))
+    solid = [("pavement '%s'" % (c.name or "(unnamed)"),
+              Polygon([ctx.fr.xy(q) for q in c.rings[0]]).buffer(0))
+             for c in ctx.apt.pavements if c.rings and len(c.rings[0]) >= 3]
+
+    def square(a, b, c):
+        """True when the corner at b is roughly square"""
+        u, v = (a[0] - b[0], a[1] - b[1]), (c[0] - b[0], c[1] - b[1])
+        n = math.hypot(*u) * math.hypot(*v)
+        return n > 0 and abs(u[0] * v[0] + u[1] * v[1]) / n < 0.6
+
+    out = []
+    for i, (name, ring, poly, ll) in enumerate(srf):
+        n = len(ring)
+        others = [(o[0], o[2]) for j, o in enumerate(srf) if j != i] + solid
+        for k in range(n):
+            a, b = ring[k], ring[(k + 1) % n]
+            w = math.dist(a, b)
+            if not 0.8 <= w <= max_w or poly.area < 3 * w * w:
+                continue  # not the narrow end of a strip
+            if not (square(ring[k - 1], a, b) and square(a, b, ring[(k + 2) % n])):
+                continue
+            nx, ny = (b[1] - a[1]) / w, (a[0] - b[0]) / w
+            mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            if poly.contains(Point(mid[0] + nx * 0.2, mid[1] + ny * 0.2)):
+                nx, ny = -nx, -ny
+            # ahead only: what lies beside the strip is a neighbour, not a continuation
+            ahead = LineString([(mid[0] - nx * 0.1, mid[1] - ny * 0.1),
+                                (mid[0] + nx * reach, mid[1] + ny * reach)])
+            hit = [(ahead.intersection(g).distance(Point(mid)), o, g) for o, g in others
+                   if ahead.intersects(g)]
+            if not hit:
+                continue
+            gap, oname, g = min(hit, key=lambda h: h[0])
+            if gap <= 0.15 and poly.intersection(g).area >= depth * w:
+                continue
+            lat = (ll[k][0] + ll[(k + 1) % n][0]) / 2
+            lon = (ll[k][1] + ll[(k + 1) % n][1]) / 2
+            what = f"stops {gap:.1f} m short of" if gap > 0.15 else "only touches"
+            out.append(f"{name} end at {lat:.6f},{lon:.6f} {what} {oname} - run it 1-2 m into it")
+    return out
+
+
 @check("objects_on_runway", "3D objects standing on a runway")
 def objects_on_runway(ctx, opt):
     out = []

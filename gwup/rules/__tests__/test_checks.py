@@ -238,3 +238,54 @@ def test_texture_heading_seam_between_pieces_ignored():
     assert "split" in checks.texture_heading(c, {})[0]
     c.apt.chains.append(_tex_ctx(other, 0).apt.pavements[0])
     assert checks.texture_heading(c, {}) == []
+
+
+def _join_ctx(*strips, pavement=((500, 500), (520, 500), (520, 520), (500, 520))):
+    """draped strips as rings of metres, plus one pavement"""
+    asset = "lib/airport/ground/terrain/gravel_dark/broken.pol"
+    txt = [f"POLYGON_DEF {asset}"]
+    for ring in strips:
+        txt += ["BEGIN_POLYGON 0 0 2", "BEGIN_WINDING"]
+        txt += ["POLYGON_POINT %.9f %.9f" % _ll(*p)[::-1] for p in ring]
+        txt += ["END_WINDING", "END_POLYGON"]
+    return _tex_ctx(list(pavement), 0, dsf="\n".join(txt) + "\n")
+
+
+ROAD = [(0, 0), (4, 0), (4, 100), (0, 100)]   # 4 m wide, runs along the second axis
+
+
+def _path(end, side=50):
+    """2 m wide path that comes to ROAD from outside and ends at `end` on its axis"""
+    return [(end, side), (40, side), (40, side + 2), (end, side + 2)]
+
+
+def test_draped_join_gap():
+    out = checks.draped_join(_join_ctx(ROAD, _path(8)), {})
+    assert len(out) == 1 and "4.0 m short" in out[0]
+
+
+def test_draped_join_only_touching():
+    out = checks.draped_join(_join_ctx(ROAD, _path(4)), {})
+    assert len(out) == 1 and "only touches" in out[0]
+
+
+def test_draped_join_overlap_passes():
+    assert checks.draped_join(_join_ctx(ROAD, _path(2.5)), {}) == []
+
+
+def test_draped_join_oblique_end_with_overlap_passes():
+    ring = _path(2)
+    ring[0] = (4.5, 50)
+    assert checks.draped_join(_join_ctx(ROAD, ring), {}) == []
+
+
+def test_draped_join_far_end_and_parallel_neighbour_pass():
+    assert checks.draped_join(_join_ctx(ROAD, _path(15)), {}) == []
+    beside = [(6, 0), (10, 0), (10, 100), (6, 100)]
+    assert checks.draped_join(_join_ctx(ROAD, beside), {}) == []
+
+
+def test_draped_join_into_pavement():
+    apron = [(-20, 40), (4, 40), (4, 60), (-20, 60)]
+    assert len(checks.draped_join(_join_ctx(_path(6), pavement=apron), {})) == 1
+    assert checks.draped_join(_join_ctx(_path(2), pavement=apron), {}) == []
