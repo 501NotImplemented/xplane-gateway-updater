@@ -88,3 +88,20 @@ def test_stale_snapshot_from_older_report_is_ignored(pkg):
     _write(pkg / "validation_report.txt", "", 2_500)  # new report not seen by the watcher
     _write(pkg / "earth.wed.xml", project(), 3_000)
     assert not wed.report_is_current("X")[0]
+
+
+def test_validate_before_first_save_warns_while_wed_is_open(tmp_path, capsys):
+    rpt = tmp_path / "validation_report.txt"
+    rpt.write_text("")
+    wed._snapshot_if_new_report(rpt, tmp_path / "earth.wed.xml", tmp_path / "earth.wed.xml.validated", None)
+    assert "VALIDATED BEFORE SAVE" in capsys.readouterr().out
+
+
+def test_open_for_upload(monkeypatch):
+    monkeypatch.setattr(wed.config, "package_name", lambda icao: "GWUP_X_Name")
+    for cmds, want in (([], False),
+                       (["WED.exe --package=GWUP_X_Name"], True),
+                       (["WED.exe --package=GWUP_X_Name --gateway_api_url=http://127.0.0.1:1/"], False),
+                       (["WED.exe --package=GWUP_Y"], False)):
+        monkeypatch.setattr(wed, "running_cmdlines", lambda c=cmds: c)
+        assert wed.open_for_upload("X") is want

@@ -56,6 +56,15 @@ def running_cmdlines() -> list[str]:
     return [l.strip() for l in out.splitlines() if l.strip()]
 
 
+def open_for_upload(icao: str) -> bool:
+    """Every running WED was started by wed-open / upload-prep on this package (real Gateway, no
+    local --gateway_api_url): wed-sync only reads the saved project, so WED may stay open and the
+    upload goes from the same window."""
+    cmds = running_cmdlines()
+    pkg = f"--package={config.package_name(icao)}"
+    return bool(cmds) and all(pkg in c and "gateway_api_url" not in c for c in cmds)
+
+
 def ensure_package(icao: str, fresh: bool = False) -> Path:
     """airports/<ICAO>/package, exposed to WED as Custom Scenery/GWUP_<ICAO>_<Name> (junction)."""
     pkg = package_dir(icao)
@@ -203,6 +212,9 @@ def _snapshot_if_new_report(rpt: Path, xml: Path, snap: Path, seen: int | None) 
         os.utime(snap, ns=(m, m))  # tie the snapshot to this report
     elif snap.exists():
         snap.unlink()  # validated unsaved edits: nothing on disk proves what was validated
+    if not snap.exists():
+        print("VALIDATED BEFORE SAVE: File > Save, then File > Validate again - do not close WED yet",
+              flush=True)
     return m
 
 

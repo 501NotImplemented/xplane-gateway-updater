@@ -80,11 +80,61 @@ def test_sync_keeps_existing_indices(files):
     assert pol.depth == 4 and pol.param == "122"
 
 
-def test_sync_twice_refused(files):
+def test_fractional_heading_is_written_as_integer(files):
+    """DSFTool silently drops a polygon whose heading is not a whole number."""
+    xml, txt = files[:2]
+    xml.write_text(xml.read_text(encoding="utf-8").replace('heading="122.00"', 'heading="84.14"'), encoding="utf-8")
+    wedsync.wed_sync(xml, txt)
+    d = [l.split() for l in txt.read_text(encoding="utf-8").splitlines() if l.startswith("BEGIN_POLYGON")]
+    assert ["84", "4"] in [f[2:] for f in d]
+
+
+def test_sync_twice_adds_nothing(files):
     x, t = files
     wedsync.wed_sync(x, t)
-    with pytest.raises(ValueError, match="already has terrain_FX"):
+    once = t.read_text(encoding="utf-8")
+    assert wedsync.wed_sync(x, t) == (0, 0, 0)
+    assert t.read_text(encoding="utf-8") == once
+
+
+FX = "lib/airport/ground/terrain_FX/"
+LINE = f"""<object class="WED_LinePlacement" id="30" parent_id="1"><children><child id="31"/><child id="32"/></children>
+  <line_placement resource="{FX}paths/concrete/dark_5m.lin"/></object>
+<object class="WED_SimpleBezierBoundaryNode" id="31" parent_id="30"><children/><point latitude="50.5" longitude="23.5"/></object>
+<object class="WED_SimpleBezierBoundaryNode" id="32" parent_id="30"><children/><point latitude="50.6" longitude="23.6"/></object>
+</objects>"""
+
+
+def test_author_terrain_fx_stays_and_only_new_is_added(files):
+    """work already has a sign base/path of the author: only WED's own Mow Grass is merged."""
+    x, t = files
+    x.write_text(XML.replace("</objects>", LINE), encoding="utf-8")
+    w = WORK.replace("OBJECT_DEF lib/airport/landscape/windsock.obj\n",
+                     f"OBJECT_DEF lib/airport/landscape/windsock.obj\nOBJECT_DEF {FX}lawn_tracks/spot_2.obj\n")
+    w = w.replace("edge_marker.str\n", f"edge_marker.str\nPOLYGON_DEF {FX}paths/concrete/dark_5m.lin\n")
+    w = w.replace("BEGIN_POLYGON 0", "OBJECT 1 23.200000000 50.200000000 0.00\nBEGIN_POLYGON 0")
+    w += "BEGIN_POLYGON 1 0 2\nBEGIN_WINDING\nPOLYGON_POINT 23.5 50.5\nPOLYGON_POINT 23.5 50.5\nPOLYGON_POINT 23.6 50.6\nEND_WINDING\nEND_POLYGON\n"
+    t.write_text(w, encoding="utf-8")
+    assert wedsync.wed_sync(x, t) == (1, 1, 0)
+    d = dsftxt.parse(t.read_text(encoding="utf-8"))
+    assert sorted(o.asset.rsplit("/", 1)[1] for o in d.objects) == ["single_6.obj", "spot_2.obj", "windsock.obj"]
+    assert sum(p.asset.endswith("dark_5m.lin") for p in d.polygons) == 1
+
+
+def test_new_terrain_fx_line_refused(files):
+    x, t = files
+    x.write_text(XML.replace("</objects>", LINE), encoding="utf-8")
+    with pytest.raises(ValueError, match="not supported yet"):
         wedsync.wed_sync(x, t)
+
+
+def test_author_terrain_fx_removed_in_wed_refused(files):
+    x, t = files
+    w = WORK.replace("OBJECT 0", f"OBJECT_DEF {FX}lawn_tracks/spot_2.obj\nOBJECT 1 23.9 50.9 0.00\nOBJECT 0")
+    t.write_text(w, encoding="utf-8")
+    with pytest.raises(ValueError, match="missing or moved in WED"):
+        wedsync.wed_sync(x, t)
+    assert t.read_text(encoding="utf-8") == w
 
 
 def test_sync_refuses_other_wed_changes(files):
@@ -128,3 +178,30 @@ def test_other_edits_refused(files, tmp_path, old, new):
     with pytest.raises(ValueError, match="cannot be carried over"):
         wedsync.wed_sync(x, t, bak)
     assert t.read_text(encoding="utf-8") == WORK
+
+
+ORTHO = """<object class="WED_DrapedOrthophoto" id="20" parent_id="1"><children><child id="21"/></children>
+  <draped_orthophoto heading="0.0" resource="lib/airport/markings/grass_runway/markings.pol" tex_top="0.3" tex_bottom="0.05" tex_left="0.4" tex_right="0.55"/></object>
+<object class="WED_Ring" id="21" parent_id="20"><children><child id="22"/><child id="23"/><child id="24"/></children></object>
+<object class="WED_TextureNode" id="22" parent_id="21"><children/><point latitude="50.4" longitude="23.4"/></object>
+<object class="WED_TextureNode" id="23" parent_id="21"><children/><point latitude="50.4" longitude="23.41"/></object>
+<object class="WED_TextureNode" id="24" parent_id="21"><children/><point latitude="50.41" longitude="23.41"/></object>
+</objects>"""
+
+
+def test_uv_orthophoto_nodes_match_work(files):
+    x, t = files
+    x.write_text(XML.replace("</objects>", ORTHO), encoding="utf-8")
+    w = WORK.replace("POLYGON_DEF lib/airport/markings/grass_runway/edge_marker.str\n",
+                     "POLYGON_DEF lib/airport/markings/grass_runway/edge_marker.str\n"
+                     "POLYGON_DEF lib/airport/markings/grass_runway/markings.pol\n")
+    w += ("BEGIN_POLYGON 1 65535 4\nBEGIN_WINDING\nPOLYGON_POINT 23.4 50.4 0.4 0.05\n"
+          "POLYGON_POINT 23.41 50.4 0.55 0.05\nPOLYGON_POINT 23.41 50.41 0.55 0.3\nEND_WINDING\nEND_POLYGON\n")
+    t.write_text(w, encoding="utf-8")
+    assert wedsync.differences(x, w) == []
+
+
+def test_doubled_point_of_a_split_bezier_matches_one_wed_node(files):
+    x, _ = files
+    p = "POLYGON_POINT 23.1 50.1 23.1 50.1\n"
+    assert wedsync.differences(x, WORK.replace(p, p + p)) == []

@@ -62,6 +62,27 @@ class _State:
     meta: dict = {}
 
 
+def _listing(icao: str, state: _State) -> dict:
+    """The airport list WED asks for first, with our airport only. Never fetched while WED waits: the
+    real list is ~20 MB, WED gave up before it arrived and the import failed (UKLJ, 2026-12-18)."""
+    row = None
+    try:
+        text = (config.get("cache_dir") / "gateway_airports.json").read_text(encoding="utf-8")
+        row = next((a for a in json.loads(text)["airports"] if a.get("AirportCode") == icao), None)
+    except (OSError, ValueError, KeyError):
+        pass                              # no cached list: the metadata is enough
+    if row is None:
+        m = state.meta.get("airport") or {}
+        row = {"AirportCode": icao, "AirportName": m.get("airportName", icao),
+               "Latitude": m.get("latitude"), "Longitude": m.get("longitude"),
+               "Elevation": m.get("elevation"), "AcceptedSceneryCount": 1,
+               "ApprovedSceneryCount": 1, "ExcludeSubmissions": 0,
+               "Status": "Scenery Submitted", "SceneryType": 1, "SubmissionCount": 1,
+               "attributes": None, "metadata": None, "checkOutEndDate": None,
+               "Deprecated": None, "DeprecatedInFavorOf": None, "AirportClass": None}
+    return {"airports": [{**row, "RecommendedSceneryId": state.sid, "checkedOutBy": None}]}
+
+
 def _handler_factory(state: _State):
     sess = requests.Session()
     sess.headers["User-Agent"] = config.USER_AGENT
@@ -114,24 +135,7 @@ def _handler_factory(state: _State):
                            "masterZipBlob": blob, "userName": "gwup-local"})
                 return self._send({"scenery": sc})
             if rel == "airports":
-                r = sess.get(f"{config.GATEWAY_API}/airports", timeout=180)
-                data = r.json()
-                rows = [a for a in data.get("airports", []) if a.get("AirportCode") == icao]
-                if not rows:  # brand-new airport, not listed on the Gateway yet
-                    m = state.meta["airport"]
-                    rows = [{"AirportCode": icao, "AirportName": m.get("airportName", icao),
-                             "Latitude": m.get("latitude"), "Longitude": m.get("longitude"),
-                             "Elevation": m.get("elevation"), "AcceptedSceneryCount": 1,
-                             "ApprovedSceneryCount": 1, "ExcludeSubmissions": 0,
-                             "Status": "Scenery Submitted", "SceneryType": 1, "SubmissionCount": 1,
-                             "checkedOutBy": None, "checkOutEndDate": None, "attributes": None,
-                             "metadata": None, "Deprecated": None, "DeprecatedInFavorOf": None,
-                             "AirportClass": None}]
-                for a in rows:
-                    a["RecommendedSceneryId"] = state.sid
-                    a["checkedOutBy"] = None
-                data["airports"] = rows
-                return self._send(data)
+                return self._send(_listing(icao, state))
             # read-only proxy for anything else (metadata csv, releases, ...)
             r = sess.get(f"{config.GATEWAY_API}/{rel}", timeout=180)
             return self._send(None, r.status_code, r.content, r.headers.get("Content-Type", "application/json"))

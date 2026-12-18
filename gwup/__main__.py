@@ -163,8 +163,8 @@ def cmd_wed_import(a):
 def cmd_wed_sync(a):
     """Mow Grass etc. from the validated earth.wed.xml into work/ without another WED round."""
     icao = a.icao
-    if wed.is_running():
-        sys.exit("close WED first")
+    if wed.is_running() and not wed.open_for_upload(icao):
+        sys.exit("close WED first")    # an import session: scenery_id is patched only after it closes
     xml = wed.wed_xml(icao)
     if not xml.exists():
         sys.exit("no earth.wed.xml - import and File > Save in WED first")
@@ -335,9 +335,13 @@ def cmd_upload_prep(a):
 def cmd_uploaded(a):
     state.mark(a.icao, "uploaded", scenery_id=a.scenery_id, content_hash=state.content_hash(a.icao))
     print("recorded")
-    # The work is on the Gateway now: drop Custom Scenery/GWUP_<ICAO>_<Name> so the airport is not listed
-    # twice next to the user's own pack (the package stays in airports/<ICAO>/package as archive;
-    # wed-import / wed-open recreate the junction when needed).
+    # Keep Custom Scenery/GWUP_<ICAO>_<Name> until the airport ships in a released X-Plane version:
+    # until then the sim has the airport only through this pack. --drop-link removes it afterwards
+    # (the package stays in airports/<ICAO>/package; wed-import / wed-open recreate the junction).
+    if not a.drop_link:
+        print("kept the WED package link: drop it only once the airport is in a released X-Plane version"
+              f" (gwup uploaded {a.icao} {a.scenery_id} --drop-link)")
+        return
     link = wed.link_path(a.icao)
     if link.exists():
         if wed.is_running():
@@ -514,6 +518,8 @@ def main(argv=None):
     s.add_argument("--no-launch", action="store_true")
     s = sp("uploaded", cmd_uploaded, "record the new Gateway scenery id after upload")
     s.add_argument("scenery_id", type=int)
+    s.add_argument("--drop-link", action="store_true",
+                   help="also remove the Custom Scenery junction (only once the airport is in a released X-Plane version)")
     sp("status", cmd_status, "pipeline state")
     s = sp("boundaries", cmd_boundaries,
            "Gateway airports (recommended version boundaries) around an area or a point")

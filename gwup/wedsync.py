@@ -23,6 +23,7 @@ class FxContent:
     # asset, texture heading, rings of (lon, lat, ctrl_lon, ctrl_lat)
     polygons: list[tuple[str, float, list[list[tuple[float, float, float, float]]]]] = field(default_factory=list)
     unsupported: list[str] = field(default_factory=list)
+    lines: list[tuple[str, list[tuple[float, float]]]] = field(default_factory=list)  # unsupported: asset, (lon, lat)s
     other_objects: int = 0          # non-terrain_FX object placements (sanity check against work)
 
 
@@ -34,6 +35,11 @@ def read_fx(xml_path: Path) -> FxContent:
     def kids(o):
         ch = o.find("children")
         return [byid[c.get("id")] for c in ch] if ch is not None else []
+
+    def points(o):
+        own = o.find("point")
+        here = [(float(own.get("longitude")), float(own.get("latitude")))] if own is not None else []
+        return here + [p for k in kids(o) for p in points(k)]
 
     for o in root.iter("object"):
         cls = o.get("class")
@@ -66,6 +72,7 @@ def read_fx(xml_path: Path) -> FxContent:
                    o.find("forest_placement"))
             if res is not None and (res.get("resource") or "").startswith(FX_PREFIX):
                 out.unsupported.append(res.get("resource"))
+                out.lines.append((res.get("resource"), points(o)))
     return out
 
 
@@ -90,7 +97,8 @@ def merge(txt: str, fx: FxContent) -> str:
     insert_after_last("POLYGON_DEF ", [f"POLYGON_DEF {a}" for a in new_p], "OBJECT_DEF ")
     body = [f"OBJECT {odefs.index(a)} {lo:.9f} {la:.9f} {h:.2f}" for a, lo, la, h in fx.objects]
     for a, hdg, rings in fx.polygons:
-        body.append(f"BEGIN_POLYGON {pdefs.index(a)} {hdg:g} 4")
+        # DSF stores the heading as an integer; DSFTool silently drops the polygon if it is fractional
+        body.append(f"BEGIN_POLYGON {pdefs.index(a)} {round(hdg) % 360} 4")
         for ring in rings:
             body.append("BEGIN_WINDING")
             body += [f"POLYGON_POINT {lo:.9f} {la:.9f} {clo:.9f} {cla:.9f}" for lo, la, clo, cla in ring]
@@ -99,7 +107,8 @@ def merge(txt: str, fx: FxContent) -> str:
     return "\n".join(lines + body) + "\n"
 
 
-NODE_CLASSES = ("WED_SimpleBoundaryNode", "WED_SimpleBezierBoundaryNode", "WED_FacadeNode")
+NODE_CLASSES = ("WED_SimpleBoundaryNode", "WED_SimpleBezierBoundaryNode", "WED_FacadeNode",
+                "WED_TextureNode", "WED_TextureBezierNode")   # texture nodes: UV orthophotos (landing T)
 _IGNORED = ("WED_Select", "WED_KeyObjects")
 TOL = 2e-9          # degrees; both files carry 9 decimals
 
@@ -214,14 +223,24 @@ def differences(xml_path: Path, txt: str) -> list[str]:
                 node.append((float(pt.get("longitude")), float(pt.get("latitude"))))
         elif o.get("class") == "WED_ObjPlacement":
             obj.append((float(pt.get("longitude")), float(pt.get("latitude"))))
-    w_node, w_obj, skip = [], [], False
+    w_node, w_obj, skip, last, first = [], [], False, None, 0
     work = dsftxt.parse(txt)
     for l in txt.split("\n"):
         f = l.split()
         if l.startswith("BEGIN_POLYGON "):
             skip = work.polygon_defs[int(f[1])].startswith(FX_PREFIX)
+            last = None
+        elif l.startswith("BEGIN_WINDING"):
+            last = None
+            first = len(w_node)
+        elif l.startswith("END_WINDING") and not skip:
+            if len(w_node) - first > 1 and w_node[-1] == w_node[first]:
+                w_node.pop()                 # the doubled point may also span the ring's start
         elif l.startswith("POLYGON_POINT ") and not skip:
-            w_node.append((float(f[1]), float(f[2])))
+            pt = (float(f[1]), float(f[2]))
+            if pt != last:                   # a split bezier is a doubled point in DSF, one node in WED
+                w_node.append(pt)
+            last = pt
         elif l.startswith("OBJECT ") and not work.object_defs[int(f[1])].startswith(FX_PREFIX):
             w_obj.append((float(f[2]), float(f[3])))
 
@@ -244,21 +263,51 @@ def differences(xml_path: Path, txt: str) -> list[str]:
             + unmatched(obj, w_obj, "object only in WED:") + unmatched(w_obj, obj, "object only in work:"))
 
 
+def drop_existing(fx: FxContent, work: dsftxt.DsfText) -> None:
+    """Take the terrain_FX that work/ already holds (the author's sign bases, paths...) out of fx, so only what
+    WED added stays. Raises ValueError when work has terrain_FX that the WED project does not."""
+    def same(a, b):
+        # unique points: the import merges the doubled nodes of a split bezier into one
+        pa, pb = sorted(set(a[1])), sorted(set(b[1]))
+        return a[0] == b[0] and len(pa) == len(pb) and all(
+            abs(p[0] - q[0]) < TOL and abs(p[1] - q[1]) < TOL for p, q in zip(pa, pb))
+
+    have = [(o.asset, [(o.lon, o.lat)]) for o in work.objects if o.asset.startswith(FX_PREFIX)]
+    have += [(p.asset, [(lo, la) for ring in p.rings for la, lo in ring])
+             for p in work.polygons if p.asset.startswith(FX_PREFIX)]
+
+    def new(items, key):
+        out = []
+        for it in items:
+            hit = next((n for n, h in enumerate(have) if same(key(it), h)), None)
+            if hit is None:
+                out.append(it)
+            else:
+                have.pop(hit)
+        return out
+    fx.objects = new(fx.objects, lambda o: (o[0], [(o[1], o[2])]))
+    fx.polygons = new(fx.polygons, lambda p: (p[0], [q[:2] for ring in p[2] for q in ring]))
+    fx.lines = new(fx.lines, lambda l: l)
+    fx.unsupported = [a for a, _ in fx.lines]
+    if have:
+        raise ValueError(f"{len(have)} terrain_FX placement(s) of work are missing or moved in WED "
+                         f"(e.g. {have[0][0]}) - remove them from work, or restore them in WED")
+
+
 def wed_sync(xml_path: Path, txt_path: Path, imported: Path | None = None) -> tuple[int, int, int]:
     """Merge terrain_FX and, given the project as imported, moved polygon/facade nodes from earth.wed.xml
     into work's DSF text. Returns (objects, polygons) added and nodes moved.
     Raises ValueError when the merge would not be faithful; work is then left unchanged."""
     fx = read_fx(xml_path)
-    if fx.unsupported:
-        raise ValueError(f"terrain_FX lines/strings/forests are not supported yet: {sorted(set(fx.unsupported))}")
     txt = txt_path.read_text(encoding="utf-8") if txt_path.exists() else ""
     work = dsftxt.parse(txt)
-    if any(a.startswith(FX_PREFIX) for a in work.assets()):
-        raise ValueError("work already has terrain_FX assets - nothing to sync (remove them from work, "
-                         "or delete the Terrain FX group in WED, if they must be replaced)")
-    if fx.other_objects != len(work.objects):
+    drop_existing(fx, work)
+    if fx.unsupported:
+        raise ValueError(f"terrain_FX lines/strings/forests are not supported yet: {sorted(set(fx.unsupported))}")
+    other = sum(not o.asset.startswith(FX_PREFIX) for o in work.objects)
+    if fx.other_objects != other:
         raise ValueError(f"earth.wed.xml has {fx.other_objects} non-terrain_FX objects, work has "
-                         f"{len(work.objects)}: WED holds other changes - carry them over by hand and re-import")
+                         f"{other}: WED holds other changes - carry them over by hand and re-import")
     moves = moved_nodes(imported, xml_path) if imported is not None else []
     txt = apply_moves(txt, moves)
     left = differences(xml_path, txt)
@@ -269,9 +318,8 @@ def wed_sync(xml_path: Path, txt_path: Path, imported: Path | None = None) -> tu
         return 0, 0, 0
     merged = merge(txt, fx)
     back = dsftxt.parse(merged)
-    got = sorted(a for a in (o.asset for o in back.objects) if a.startswith(FX_PREFIX))
-    if got != sorted(o[0] for o in fx.objects) or \
-            sum(p.asset.startswith(FX_PREFIX) for p in back.polygons) != len(fx.polygons):
+    if [o.asset for o in back.objects[len(work.objects):]] != [o[0] for o in fx.objects] or \
+            [p.asset for p in back.polygons[len(work.polygons):]] != [p[0] for p in fx.polygons]:
         raise ValueError("merge check failed - work left unchanged")
     txt_path.write_text(merged, encoding="utf-8")
     return len(fx.objects), len(fx.polygons), len(moves)
