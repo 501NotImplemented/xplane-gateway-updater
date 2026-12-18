@@ -817,6 +817,7 @@ _FEATURES = {
     "boundaries": lambda c: c.apt.boundaries,
     "windsocks": lambda c: c.apt.windsocks,
     "beacons": lambda c: c.apt.beacons,
+    "viewpoints": lambda c: c.apt.viewpoints,
     "signs": lambda c: c.apt.signs,
     "frequencies": lambda c: c.apt.freqs,
     "taxi_routes": lambda c: [e for e in c.apt.taxi_edges if e["type"] != "ground"],
@@ -1097,3 +1098,121 @@ def jagged_outlines(ctx, opt):
             out.append(f"{name}: {s} spike(s), {z} zigzag step(s)")
     return [f"{len(out)} jagged outline(s): {'; '.join(out[:6])} - redraw with straight edges and "
             "few nodes (no mask-traced zigzags)"] if out else []
+
+
+# --- connectivity and WED warnings that reached the user (UKLJ, 2026-12-18) ------------
+
+def _surface(ctx):
+    """(land runway polygons, [(name, pavement polygon)]) in the local metric frame."""
+    from shapely.geometry import Polygon
+    rws = [Polygon(_runway_rect(ctx.fr, rw)) for rw in ctx.apt.runways if rw["kind"] == "land"]
+    pav = []
+    for c in ctx.apt.pavements:
+        rings = [[ctx.fr.xy(p) for p in r] for r in c.rings if len(r) >= 3]
+        if rings:
+            pav.append((c.name or f"line {c.line_no}", Polygon(rings[0], rings[1:]).buffer(0)))
+    return rws, pav
+
+
+@check("route_off_pavement", "Taxi routes leaving the pavement: a taxiway stops short or a corner is cut",
+       max_m="length of one route allowed outside pavement and runways (default 3)",
+       slack_m="how far outside the traced edge still counts as on it (default 1.5)")
+def route_off_pavement(ctx, opt):
+    """A connector that ended 9 m before the runway passed pavement_gap (it looks at gaps <= 3 m)."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    rws, pav = _surface(ctx)
+    if not pav:
+        return []                        # grass field without drawn taxiways
+    area = unary_union(rws + [p for _, p in pav]).buffer(float(opt.get("slack_m", 1.5)))
+    bad = []
+    for e, a, b in _taxi_segments(ctx):
+        if e["type"] == "runway":
+            continue
+        off = LineString([a, b]).difference(area).length
+        if off > float(opt.get("max_m", 3)):
+            bad.append((off, f"{e['a']}-{e['b']} '{e.get('name', '')}' ({off:.0f} m)"))
+    bad.sort(reverse=True)
+    return [f"{len(bad)} taxi route(s) leave the pavement: {', '.join(t for _, t in bad[:8])}"] if bad else []
+
+
+@check("pavement_islands", "Pavement pieces not connected to the runway system",
+       min_m2="smaller pieces are ignored (default 200)")
+def pavement_islands(ctx, opt):
+    from shapely.ops import unary_union
+    rws, pav = _surface(ctx)
+    if not rws or not pav:
+        return []
+    whole = unary_union(rws + [p for _, p in pav])
+    parts = list(getattr(whole, "geoms", [whole]))
+    out = []
+    for q in parts:
+        if q.area < float(opt.get("min_m2", 200)) or any(q.intersects(r) for r in rws):
+            continue
+        names = [n for n, p in pav if p.intersects(q)]
+        out.append(f"{', '.join(names[:4])} ({q.area:.0f} m2) does not connect to any runway")
+    return out
+
+
+@check("pavement_unused", "Taxiways or stands with neither a taxi route nor a ramp start",
+       min_m2="smaller pieces are ignored (default 200)")
+def pavement_unused(ctx, opt):
+    from shapely.geometry import LineString, Point
+    segs = [LineString([a, b]) for _, a, b in _taxi_segments(ctx)]
+    if not segs:
+        return []                        # no network at all: ramp_not_serviced reports it
+    ramps = [Point(ctx.fr.xy(s["pos"])) for s in ctx.apt.startups]
+    bad = [n for n, p in _surface(ctx)[1] if p.area >= float(opt.get("min_m2", 200))
+           and not any(p.contains(r) for r in ramps)
+           and not any(s.intersection(p).length > 5 for s in segs)]
+    return [f"{len(bad)} pavement(s) with no taxi route and no ramp start: {', '.join(bad[:10])}"] if bad else []
+
+
+@check("approach_lights", "Runway ends with approach lights but without REIL or high-intensity edge lights")
+def approach_lights(ctx, opt):
+    """WED: 'MIRL will be increased to HIRL by X-Plane 12 due to approach light presence' and
+    'Rwy has Approach lights, but missing some or all REIL'."""
+    out = []
+    for rw in ctx.apt.runways:
+        if rw["kind"] != "land":
+            continue
+        ends = [e for e in rw["ends"] if e.get("approach")]
+        if not ends:
+            continue
+        name = f"{rw['ends'][0]['name']}/{rw['ends'][1]['name']}"
+        if rw.get("edge_lights", 0) < 3:
+            out.append(f"runway {name}: approach lights need high-intensity edge lights (3, now {rw.get('edge_lights', 0)})")
+        bad = [e["name"] for e in ends if not e.get("reil")]
+        if bad:
+            out.append(f"runway {name}: end(s) {', '.join(bad)} have approach lights but no REIL")
+    return out
+
+
+@lru_cache(maxsize=256)
+def _fac_heights(asset: str) -> tuple:
+    """Wall heights a facade supports, from its FLOOR names (h_4m, h_6m...); () when not given."""
+    p = _fac_files().get(asset)
+    try:
+        hs = {float(m.group(1)) for l in open(p, encoding="latin-1")
+              if (m := re.match(r"FLOOR\s+h_(\d+(?:\.\d+)?)m", l))}
+    except (OSError, TypeError):
+        return ()
+    return tuple(sorted(hs))
+
+
+@check("facade_height", "Facade heights the asset does not have",
+       tolerance_m="allowed difference from a supported height (default 0.6)")
+def facade_height(ctx, opt):
+    """WED: 'Facade height not close to actual supported heights. Closest supported is N'."""
+    tol = float(opt.get("tolerance_m", 0.6))
+    bad: dict = {}
+    for f in ctx.dsf.polygons:
+        hs = _fac_heights(f.asset) if f.kind == "fac" else ()
+        height = float(f.param) if hs else 0.0
+        if not hs or min(abs(h - height) for h in hs) <= tol:
+            continue
+        near = min(hs, key=lambda h: abs(h - height))
+        key = f"{f.asset.rsplit('/', 1)[-1]} at {height:g} m (use {near:g})"
+        bad[key] = bad.get(key, 0) + 1
+    return [f"{sum(bad.values())} facade(s) with an unsupported height: "
+            + ", ".join(f"{n}x {k}" for k, n in list(bad.items())[:6])] if bad else []

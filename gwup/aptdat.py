@@ -180,9 +180,12 @@ def parse(text: str) -> list[Airport]:
         elif code == "100":
             cur.runways.append({
                 "kind": "land", "width": _f(t[1]), "surface": surface_name(t[2]), "line_no": no,
+                "edge_lights": int(_f(t[6])),
                 "ends": [
-                    {"name": t[8], "pos": (_f(t[9]), _f(t[10])), "displaced": _f(t[11]), "blast": _f(t[12])},
-                    {"name": t[17], "pos": (_f(t[18]), _f(t[19])), "displaced": _f(t[20]), "blast": _f(t[21])},
+                    {"name": t[8], "pos": (_f(t[9]), _f(t[10])), "displaced": _f(t[11]), "blast": _f(t[12]),
+                     "approach": int(_f(t[14])), "reil": int(_f(t[16]))},
+                    {"name": t[17], "pos": (_f(t[18]), _f(t[19])), "displaced": _f(t[20]), "blast": _f(t[21]),
+                     "approach": int(_f((t + ["0"] * 26)[23])), "reil": int(_f((t + ["0"] * 26)[25]))},
                 ]})
         elif code == "101":
             cur.runways.append({
