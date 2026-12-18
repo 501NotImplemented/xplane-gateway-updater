@@ -23,7 +23,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 GATEWAY_API = "https://gateway.x-plane.com/apiv1"
-USER_AGENT = "gwup/0.2 (X-Plane Scenery Gateway airport updater)"
+USER_AGENT = "gwup/0.4 (X-Plane Scenery Gateway airport updater)"
 
 # Prefix of the scenery folder (junction/symlink) that WED opens for an airport.
 PACKAGE_PREFIX = "GWUP_"
