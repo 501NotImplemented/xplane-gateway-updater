@@ -93,6 +93,8 @@ python -m gwup --help
 | Review page | `gwup review UKLL` |
 | User approval | `gwup approve UKLL` |
 | Prepare WED upload | `gwup upload-prep UKLL` |
+| Standalone scenery pack (apt.dat + DSF compiled for its tile) | `gwup export-pack UKLL "<Custom Scenery>/UKLL pack" [--from work\|original\|uploaded\|<sceneryId>] [--force] [--wed]` (files already there are backed up, never deleted) |
+| Gateway airports around an area, with boundaries | `gwup boundaries --bbox s,w,n,e [--point lat,lon] [--json out.json]` (recommended versions; for other tools that must keep out of Gateway airports) |
 
 ## Design notes
 

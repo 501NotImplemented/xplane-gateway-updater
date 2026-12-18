@@ -373,6 +373,46 @@ def cmd_config(a):
         print(f"  {k:13} {v}  [{src or '-'}]")
 
 
+def _floats(s: str, n: int, what: str) -> tuple[float, ...]:
+    v = tuple(float(x) for x in s.replace(" ", "").split(","))
+    if len(v) != n:
+        sys.exit(f"{what}: {n} comma-separated numbers")
+    return v
+
+
+def cmd_boundaries(a):
+    from . import boundaries
+    if not (a.bbox or a.point):
+        sys.exit("give --bbox s,w,n,e and/or --point lat,lon")
+    pt = _floats(a.point, 2, "--point") if a.point else None
+    bb = _floats(a.bbox, 4, "--bbox") if a.bbox else (pt[0], pt[1], pt[0], pt[1])
+    rows = boundaries.query(bb, a.margin_km * 1000, point=pt)
+    if a.json:
+        out = json.dumps(rows, ensure_ascii=False, indent=1)
+        if a.json == "-":
+            print(out)
+        else:
+            open(a.json, "w", encoding="utf-8").write(out)
+            print(f"{len(rows)} airport(s) -> {a.json}")
+        return
+    for r in rows:
+        extra = ""
+        if pt is not None:
+            extra = "  INSIDE" if r["inside"] else (f"  {r['distance_m']:.0f} m away" if r["distance_m"] is not None else "")
+        print(f"{r['id']:9} {str(r['scenery_id'] or '-'):>7} {len(r['rings'])} ring(s)  {r['status'] or ''}  "
+              f"{r['name'] or ''}{extra}")
+    if not rows:
+        print("no Gateway airports there")
+
+
+def cmd_export_pack(a):
+    from pathlib import Path
+    from . import pack
+    for line in pack.export(a.icao, Path(a.dest), src=a.source, force=a.force, with_wed=a.wed,
+                            dry_run=a.dry_run):
+        print(line)
+
+
 def cmd_status(a):
     st = state.load(a.icao)
     print(json.dumps(st, indent=1, ensure_ascii=False))
@@ -387,7 +427,7 @@ def main(argv=None):
     def sp(name, fn, help_):
         s = sub.add_parser(name, help=help_)
         s.set_defaults(fn=fn)
-        if name not in ("lib", "config", "rules"):
+        if name not in ("lib", "config", "rules", "boundaries"):
             s.add_argument("icao", type=_icao, metavar="ID",
                            help="airport ID as on the Gateway: ICAO (UKLL) or, for airports without "
                                 "one, the local/X-Plane ID (E46, XK008Q, AE-0003)")
@@ -475,6 +515,21 @@ def main(argv=None):
     s = sp("uploaded", cmd_uploaded, "record the new Gateway scenery id after upload")
     s.add_argument("scenery_id", type=int)
     sp("status", cmd_status, "pipeline state")
+    s = sp("boundaries", cmd_boundaries,
+           "Gateway airports (recommended version boundaries) around an area or a point")
+    s.add_argument("--bbox", help="south,west,north,east")
+    s.add_argument("--point", help="lat,lon: also say whether it is inside a boundary")
+    s.add_argument("--margin-km", type=float, default=5.0,
+                   help="airports whose reference point is this far outside the area count too")
+    s.add_argument("--json", metavar="FILE", help="write the rows as JSON ('-' = stdout)")
+    s = sp("export-pack", cmd_export_pack,
+           "build a standalone scenery pack (apt.dat + compiled DSF) from work/, original/ or a Gateway version")
+    s.add_argument("dest", help="pack folder (Custom Scenery/<pack> or a repository copy)")
+    s.add_argument("--from", dest="source", default="work",
+                   help="work (default), original, uploaded, or a Gateway scenery id")
+    s.add_argument("--force", action="store_true", help="replace apt.dat/DSF already there (backed up first)")
+    s.add_argument("--wed", action="store_true", help="also copy package/earth.wed.xml")
+    s.add_argument("--dry-run", action="store_true")
     a = p.parse_args(argv)
     a.fn(a)
 

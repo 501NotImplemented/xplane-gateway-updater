@@ -49,6 +49,23 @@ def scenery(scenery_id: int | str) -> dict:
     return _get(f"scenery/{scenery_id}")["scenery"]
 
 
+def scenery_files(scenery_id: int | str) -> dict[str, Path]:
+    """The top-level .dat/.txt files of one Gateway scenery version, downloaded once into
+    <cache_dir>/scenery/<id>/ (a version never changes after upload, so the cache never expires)."""
+    folder = config.get("cache_dir") / "scenery" / str(int(scenery_id))
+    done = folder / ".complete"
+    if not done.exists():
+        sc = scenery(scenery_id)
+        blob = zipfile.ZipFile(io.BytesIO(base64.b64decode(sc.pop("masterZipBlob"))))
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in blob.namelist():
+            if name.lower().endswith((".dat", ".txt")) and "/" not in name:
+                (folder / name).write_bytes(blob.read(name))
+        done.write_text(json.dumps({k: sc.get(k) for k in ("sceneryId", "Status", "dateUploaded")}),
+                        encoding="utf-8")
+    return {p.name: p for p in folder.iterdir() if p.suffix.lower() in (".dat", ".txt")}
+
+
 def history(apt: dict) -> list[dict]:
     """Submission history, newest first, with moderator comments (useful rejection hints)."""
     rows = []
